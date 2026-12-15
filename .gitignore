@@ -1,0 +1,8 @@
+node_modules/
+out/
+dist/
+dist-*/
+*.log
+开发红果短剧播放器_*.md
+.DS_Store
+Thumbs.db
