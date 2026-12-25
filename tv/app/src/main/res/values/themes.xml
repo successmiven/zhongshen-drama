@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      AppCompat 主题而非 Theme.Leanback：所有 Activity 都是 AppCompatActivity，
+      主题家族不匹配会在 setContentView 时直接抛异常闪退。
+      TV 首页的卡片焦点样式由代码自己画，不依赖 leanback 主题资源。
+    -->
+    <style name="Theme.HongguoTV" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/hg_bg</item>
+        <item name="colorPrimary">@color/hg_accent</item>
+        <item name="colorAccent">@color/hg_accent</item>
+    </style>
+
+    <style name="HgTitle">
+        <item name="android:textColor">@color/hg_text</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+
+    <style name="HgSubtitle">
+        <item name="android:textColor">@color/hg_text_dim</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <style name="HgCardTitle">
+        <item name="android:textColor">@color/hg_text</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:ellipsize">end</item>
+    </style>
+</resources>

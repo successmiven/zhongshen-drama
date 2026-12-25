@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="hg_bg">#0F1115</color>
+    <color name="hg_card">#1A1D24</color>
+    <color name="hg_card_focus">#2A3140</color>
+    <color name="hg_card_stroke">#3A3F4A</color>
+    <color name="hg_accent">#FF2E4D</color>
+    <color name="hg_text">#F2F3F5</color>
+    <color name="hg_text_dim">#9AA0AA</color>
+    <color name="hg_translucent">#99000000</color>
+</resources>

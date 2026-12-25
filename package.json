@@ -1,6 +1,6 @@
 {
   "name": "zhongshen-duanju-ob",
-  "version": "0.2.46",
+  "version": "0.2.47",
   "private": true,
   "type": "module",
   "description": "众神短剧OB 桌面播放器（个人学习用，非官方）",
@@ -63,6 +63,7 @@
     ]
   }
 }
+
 
 
 

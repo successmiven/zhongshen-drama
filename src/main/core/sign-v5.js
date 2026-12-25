@@ -446,7 +446,7 @@ function encodeValue(value) {
  * @param {{host?:string}} options
  */
 export function buildPlaybackV5(vid, identity, overrides = {}) {
-  const { host = V5_HOST, ua = V5_UA, values: valueOverride = null, scene = 'preload', level = 2, pathOverride = null, field21 = 312, bodyJson = null } = overrides;
+  const { host = V5_HOST, ua = V5_UA, values: valueOverride = null, scene = 'preload', level = 2, pathOverride = null, field21 = 369, bodyJson = null } = overrides;
   const ids = Array.isArray(vid) ? vid.map(String) : [String(vid)];
   const payload = bodyJson ? JSON.stringify(bodyJson) : JSON.stringify({
     biz_param: {
