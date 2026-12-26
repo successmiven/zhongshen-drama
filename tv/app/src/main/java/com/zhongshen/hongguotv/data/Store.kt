@@ -2,6 +2,7 @@ package com.zhongshen.hongguotv.data
 
 import android.content.Context
 import com.zhongshen.hongguotv.core.Bytes
+import com.zhongshen.hongguotv.net.AccountProfile
 import com.zhongshen.hongguotv.net.CloudHistory
 import org.json.JSONArray
 import org.json.JSONObject
@@ -95,6 +96,32 @@ class Store(context: Context) {
         get() = prefs.getLong("account_saved_at", 0)
         set(value) {
             prefs.edit().putLong("account_saved_at", value).apply()
+        }
+
+    // ---------- 已登录账号展示资料（仅昵称、头像、UID；不是凭证） ----------
+
+    var accountProfile: AccountProfile?
+        get() {
+            val json = prefs.getString("account_profile", null) ?: return null
+            return try {
+                val o = JSONObject(json)
+                val name = o.optString("name", "").trim()
+                val avatar = o.optString("avatarUrl", "").trim()
+                val uid = o.optString("uid", "").trim()
+                if (name.isEmpty() && avatar.isEmpty() && uid.isEmpty()) null else AccountProfile(uid, name, avatar)
+            } catch (_: Exception) {
+                null
+            }
+        }
+        set(value) {
+            if (value == null) {
+                prefs.edit().remove("account_profile").apply()
+            } else {
+                val json = JSONObject().apply {
+                    put("uid", value.uid); put("name", value.name); put("avatarUrl", value.avatarUrl)
+                }
+                prefs.edit().putString("account_profile", json.toString()).apply()
+            }
         }
 
     // ---------- 本地历史 ----------

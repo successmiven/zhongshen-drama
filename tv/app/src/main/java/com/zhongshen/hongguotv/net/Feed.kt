@@ -133,15 +133,18 @@ object Feed {
             json
         }
 
+    const val MOVIE_GENRE = "film"
     val GENRES = listOf(
-        Triple("short_play", "真人剧", "default"),
+        Triple("short_play", "真人", "default"),
         Triple("comic_series", "漫剧", "comic_series"),
         Triple("ai_series", "AI剧", "ai_series"),
+        Triple(MOVIE_GENRE, "电影", "movie"),
     )
 
-    /** 拉一页推荐。seen 为已展示过的 seriesId，避免重复。 */
+    /** 拉一页推荐。seen 为已展示过的 seriesId，避免重复。真人/漫剧走 distribution，电影走官方书城 channel。 */
     suspend fun fetch(genre: String, offset: Int, sessionId: String, seen: List<String>, identity: Identity): FeedPage =
         withContext(Dispatchers.IO) {
+            if (genre == MOVIE_GENRE) return@withContext MovieFeed.fetch(identity)
             val key = GENRES.firstOrNull { it.first == genre } ?: GENRES[0]
             val selectItems = JSONObject().apply {
                 put("genre", JSONArray().put(key.first))

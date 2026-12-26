@@ -1,133 +1,267 @@
-# 红果短剧 TV 版交接文档（2026-12-25 14:50 更新 · 焦点高亮 + 播放打通）
+# 红果短剧 TV 版交接文档（2026-12-25 18:29 更新 · 0.1.39 账号资料/四类个人区块/分类展示）
 
-> 工程：`E:\code\红果短剧\tv`（原生 Kotlin + ExoPlayer，移植自 Electron PC 版 `E:\code\红果短剧`）
+> 工程：`E:\code\红果短剧\tv`（原生 Kotlin + ExoPlayer/Media3 1.8.0，移植自 Electron PC 版 `E:\code\红果短剧`）
 > 电视：TCL tcl_mt5879_cn（Android 11 / API 30），adb `192.168.1.79:5555`
 > 开发机：`192.168.1.2`；发布服务 `http://192.168.1.2:8111`
 
-## 一、当前状态
+## 一、当前状态（2026-12-25 18:29，0.1.39 已上电视验证）
 
 | 项目 | 状态 |
 |---|---|
-| 电视已装版本 | **versionCode 21 / versionName 0.1.20**，lastUpdateTime `2026-12-25 14:44:13`，已登录（cookie 保留），停在首页 |
-| 发布服务 | **运行中** pid `2504`（`tv\build\publish.pid`）；清单 versionCode 21 / 0.1.20，size `9072866`，sha256 `5b17a1d0db8229b9ff792726bb71e178e89686b09be5806b00b71d8e357f03d3` |
-| dist 最新包 | `E:\code\红果短剧\dist\hongguotv-0.1.20-debug.apk`（与构建产物一致）；0.1.4–0.1.20 均为真 versionCode 的包 |
-| 自更新 | ✅ 0.1.14→…→0.1.20 全部通过应用内下载 + 系统安装器升级成功；检查更新提示不再被推荐流隐藏 |
-| 扫码登录 | ✅ 二维码 512×512 正常显示，用户已扫码确认；登录态保留（之后风控换身份只换 device_id/iid/cdid/ttreq，不动 account_cookie） |
-| 推荐流 | ✅ 「为你推荐」封面/剧名/集数 + 「继续观看」正常 |
-| 搜索 | ✅ 输入「闪婚」得到真实短剧卡片；只保留 show_type=369 且有 raw_book_name 的剧卡，过滤小说/推广/UGC 文案卡 |
-| 详情 | ✅ 标题/封面/简介/全 84 集 + 1–84 选集网格正常 |
-| 遥控器焦点 | ✅ 首页卡片、顶部按钮、搜索按钮/结果卡、详情「播放」/选集均可聚焦；获焦卡放大 1.08、抬高、红色 4dp 描边、标题变红；方向键左右/上下移动正常（0.1.14 起功能，0.1.16 修好首卡初始焦点） |
-| 播放 | ✅ **已实际出画面**：0.1.20 点播放 → 公开明文 H.264 MP4 → 电视硬件 `OMX.MS.AVC.Decoder` + `OMX.google.aac.decoder` 进入 Executing、输出到 NativeWindow；截图见 `tv\build\tv-0.1.20-playing.png`（剧集画面+字幕） |
-| 播放的限制 | 当前优先播**官网公开明文源**；App v5 的 bytevc1 CENC 加密流已能正确取流解析，但现有 `CencDecryptDataSource` 是「整段 CTR」错误方案，不能播加密流。若某集拿不到公开源，仍会回 v5 加密源而解析失败（下一步见「六」） |
+| 电视已装版本 | **versionCode 40 / versionName 0.1.39**，lastUpdateTime `2026-12-25 18:27:53`（18:27 应用内自动更新、点安装器确认后安装成功） |
+| 发布服务 | **运行中** `build\publish.pid` 父进程 `25100`，实际监听端口 8111 的 pwsh 子进程 `42404`；`http://192.168.1.2:8111/version.json` 清单 versionCode 40 / 0.1.39，size `9444347`，sha256 `30245463e42da0959f8c1ee06d932dc270de6e831f6d0f06d519b28df9e1802e`，发布时间 `2026-12-25T18:27:24+08:00`（发布重启需停实际监听子进程，停父进程可能留孤儿占端口） |
+| dist 最新包 | `E:\code\红果短剧\dist\hongguotv-0.1.39-debug.apk`（与 app-debug.apk 一致） |
+| 已登录账号资料 | ✅ 首页左上改为紧凑账号名片：圆形头像（Coil 加载真实头像）+ 真实昵称 +「· 已登录」，整张名片可聚焦点击去登录管理。Cookie 不打印、不写日志。资料读取 `/reading/user/info/v1/`（昵称/头像齐全）；老登录只存了 Cookie 没 UID，网页账号资料兜底 UID，再按需 `/reading/user/profile/get/v`。昵称/头像/UID 原子存本机仅用于先显示缓存再刷新；占位昵称不覆盖真实昵称。0.1.39 实测 `nameLen=4 placeholder=false avatar=true uidAvailable=true`，截图 `tv-0.1.39-home-top.png` | 
+| 四个独立个人区块 | ✅ 首页推荐流下方依次为 **观看历史 / 我的收藏 / 我的点赞 / 我的预约**，各有独立标题、数量、真实卡片与不同数据源/角标，不再是一条混合的「继续观看」。0.1.39 电视真账号接口计数 `history=57 favorites=1 likes=1 reservations=1`；首屏截图见 `tv-0.1.39-home-top.png`（历史）、`tv-0.1.39-home-sections-a.png`（收藏+点赞）、`tv-0.1.39-home-sections-b.png`（点赞+预约） |
+| 分类展示 | ✅ 顶部三个分类胶囊 **真人 / 漫剧 / 电影**，选中为实心红并保持焦点，未选中获焦红描边；左右切换，OK重选分类，↓进入对应推荐。真人/漫剧继续走 distribution landpage（分别实测 18 条），电影走官方书城 `tab_type=14 bottom_tab_type=0` 实测 **25 部**真实片库（如《我心依旧》《大学生轶事》《水浒传》，每条有封面和分钟数）；点电影卡可进详情（实测全1集与简介，网络1377ms）。0.1.39 最终复验截图 `tv-0.1.39-home-top.png`（真人默认）、`tv-0.1.39-category-comic.png`、`tv-0.1.39-category-film.png`；0.1.34 起切分类取消旧请求/序号校验，旧分类迟到数据不会覆盖新分类 |
+| 首屏遥控焦点 | ✅ 0.1.39 修复：电视经触摸/安装器后处于 touch mode，旧 PosterCard 不能代码 requestFocus，冷启首卡无焦点。给 PosterCard 开 `isFocusableInTouchMode=true` 并在 onWindowFocus 布局后补焦（仅当仍无任何焦点时，绝不抢用户操作后的焦点）；实测冷启 `首屏焦点 post 请求 ok=true focused=true`，uiautomator focused 节点是推荐首卡 `[35,375][393,687]`，截图 `tv-0.1.39-home-top.png` 首卡红色放大环 |
+| 播放路线 | ✅ App v5 全量路线（openhongguo v0.4.2 同款签名）→ 1080p HEVC/AAC CENC → 本地逐样本解密 → 播放。0.1.25–0.1.31 均保持 |
+| 弹幕 | ✅ **真实渲染已通**：拉取接口返回有效条数（第1集14条/其他集8~11条，首轮曾261条，上游分页有波动）；白色文字+黑描边，自右向左滚动，按播放时间发射；开关状态持久化到 `Settings.danmaku` |
+| 遥控中键控制层 | ✅ 中键/ENTER 呼出底部半透明层：**进度条 + 当前/总时长 + 进度条上方右侧「弹幕 开/关」「字号 小/中/大」两个胶囊**；默认焦点在进度条可左右 seek，↑ 到弹幕开关，→ 到字号按钮；OK 切换/循环；6 秒无操作或返回键收起（当次返回键 DOWN/UP 均消费，不会退出播放） |
+| 遥控上下键切集 | ✅ **0.1.33 实测**：控制条隐藏时，下键=下一集、上键=上一集；加载中提示稍候、首/末集给出边界提示，不越界；已预加载下一集则瞬时命中明文缓存，未预加载沿用中央加载动效。实测 `17:14:09 第30集→第31集`、`17:14:19 第31集→第30集`，均 `source=预加载明文缓存命中`；早先还验证了 1→2→3 与自动连续播放 |
+| 进度条获焦样式 | ✅ **肉眼+截图验收**：去掉红色外框，细进度条不放大；获焦时仅把进度红 `#FF2E4D→#FF7386`、底轨 `#596170→#8E98A8`、thumb `#F2F3F5→#FFFFFF` 提亮一档、alpha `0.88→1.0`，失焦恢复；`seekBar.background=null`。证据 `tv-0.1.33-size-small-focus.png`（字号获焦时底部进度条仍无红框）及 `tv-0.1.33-controls.png` |
+| 推荐/详情数据缓存与预热 | ✅ **查明慢点**：图片缓存只省封面解码，此前冷启仍等推荐接口、进详情仍等详情接口。新增 `net/ContentCache.kt`（`cacheDir/content_cache`，原子 JSON）：推荐 `feed_short_play.json` TTL 10分钟，详情 `detail_<seriesId>.json` TTL 6小时。启动先同步读盘直接渲染旧内容，过期保留并后台刷新；首页前8张详情后台预热，入详情先命中磁盘缓存。**0.1.33 电视实测**：冷启 `am start -W TotalTime=3069ms`，启动后约1.8s即读缓存出首页（数据等待消失，余下主要是 Android 冷进程/JIT），后台刷新2.427s完成后替换；点首卡 `详情命中磁盘缓存 … ageMs=870440 首屏=104ms`。0.1.32 时另一首卡冷缓存命中154ms |
+| 弹幕字号 | ✅ 弹幕开关右侧新增「字号 小/中/大」胶囊，OK 按 小(18)→中(22)→大(26)→小 循环并写入 `Settings.danmakuSize`，重启保留；默认中=56.16px/9车道，小=46.0512px/11车道，大=69.6384px/7车道；切换后立即按新字号重建当前时间窗弹幕。**真实弹幕截图** `tv-0.1.33-danmaku-medium.png`（中号，胶囊字样「中」）、`tv-0.1.33-danmaku-large-actual.png`（大号实际滚动多行，日志 `textSize=69.6384`、`scale=1.24`）；实测后已通过遥控循环回中号，电视持久化值 `danmakuSize=22` |
+| 防屏保 | ✅ `PlayerActivity.onCreate` 加 `window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)`，与参考工程 `D:\code\安卓\安卓tv\MainActivity.kt:70-73` 相同做法；dumpsys window 实测 `fl=KEEP_SCREEN_ON`，窗口管理器持有 SCREEN_BRIGHT_WAKE_LOCK |
+| 图片缓存 | ✅ `App : ImageLoaderFactory` 显式配置 Coil：内存 20%、磁盘 `cache/image_cache` 上限256MB、`respectCacheHeaders(false)`；电视实测 image_cache 约80MB、多个封面缓存文件；封面/详情图全部走该单例 |
+| 下一集预加载 | ✅ 当前播放开始后后台取邻居片源元数据，并实际下载+解密 **下一集** 明文 MP4 到 `cache/decrypted`；实测 ep1 就绪后预加载 ep2 10.9MB/2.95s；ep31→ep32 9.79MB/2.58s；ep32→ep33 14.58MB/3.15s。同一 vid 预加载/前台 prepare 用 per-vid 锁合并，不重复下载 |
+| 自动切集 | ✅ 实测 ep31 播完自动切 ep32：日志「本集播放结束…明文缓存=true」→「开始播放 … ep=32 source=预加载明文缓存命中」，无网络等待、无转圈 |
+| 未预加载加载动效 | ✅ 未命中明文缓存时屏幕中央深色圆角卡片 + 红色 ProgressBar 旋转 + 文案「正在加载剧集…／正在加载第N集…」；直到 ExoPlayer READY/开始播放才隐藏。实测点未缓存的第31集，截图 `tv-0.1.31-loading-ep31.png`，随后 v5 1080p 解密并正常播放 |
+| 应用 LOGO/图标 | ✅ 新品牌图标：珊瑚红→玫红渐变圆角方+白色播放键+金色四角星；`mipmap-{m,h,xh,xxh,xxxh}dpi/ic_launcher(.round).png` 及 adaptive 风格；1280×720 TV Banner `drawable-nodpi/tv_banner.png`「众神短剧 TV」；`app_icon.xml` 占位也换成品牌矢量。Manifest icon/roundIcon/banner 已换；**TCL 桌面有 icon 缓存，重启桌面后新图标正常显示**（`tv-0.1.31-tv-launcher-apps2.png`） |
+| 全量/画面比例/焦点/登录 | ✅ 0.1.24 已验收：v5全量1080p、FIT居中留黑边、焦点高亮、已登录；本轮未回退（后来用户实际看了多部剧，缓存里还有多集明文） |
 
-## 二、本轮修复详情
+## 九、2026-12-25 17:47–18:29 本轮改动（0.1.34 → 0.1.39，最新）
 
-### A. 遥控器焦点完全看不见（0.1.14 修，0.1.16 完善初始焦点）
-原因：`PosterCard` 是 FrameLayout，只设置了 `setOnClickListener`（clickable），没有 `isFocusable`，D-pad 根本停不到卡片；顶部按钮/选集同样不可聚焦；`card_bg` 只有默认态无 focused 态；原注释说「外层 RowPresenter 提供放大描边」但 TV 版没有 RowPresenter。
-修改：
-- `res/drawable/card_bg.xml` 改为 selector：`state_focused=true` → 提亮底 `hg_card_focus #2A3140` + `4dp hg_accent #FF2E4D` 圆角 12dp；pressed 也有红边；默认不变。新增颜色 `hg_card_focus`。
-- 新增 `res/drawable/card_focus_ring.xml`：PosterCard 的 `foreground` 前景红色 4dp 焦点环（背景会被封面 ImageView 盖住，所以必须在最上层画）。`PosterCard` 设 `isFocusable=true`、`isFocusableInTouchMode=false`，获焦时 `animate().scaleX/Y(1.08).translationZ(14dp)` 140ms、标题变 accent 红，失焦还原 100ms；`clipChildren=false`；所有使用处的行容器也设 `clipChildren=false` 防放大被裁。
-- `MainActivity` 顶部「已登录/搜索/检查更新」三个 TextView 加 `isFocusable=true`；`DetailActivity` 的「播放」按钮和每个选集格加 `isFocusable=true`；`SearchActivity` 搜索按钮原来已可聚焦，结果卡由 PosterCard 自动可聚焦。详情打开默认焦点给「播放」，搜索结果出来后默认焦点到第一张卡。
-- 首页初始焦点：外层 ScrollView `isFocusable=false`，`addFeedRow` 里先对第一张「为你推荐」卡 `post { requestFocus() }` 并置 `initialFocusDone=true`，然后再 `addHistoryRowIfNeeded()`（顺序反了会被「继续观看」首卡抢焦）。0.1.15 就是历史行先抢到焦点，0.1.16 已改对。
-验证（adb 方向键 + uiautomator `focused=true` 的 bounds）：
-- 初始 focus `[19,219][377,531]` = 推荐第一张（被放大后的 bounds）；RIGHT → `[372,219][636,531]` 第二张；RIGHT → `[632,219][966,531]` 第三张；LEFT 回第二张；DOWN → `[372,598][588,910]` 继续观看行同列；UP 回推荐第二张。
-- 截图：`tv\build\tv-0.1.16-home-initial-focus.png`（首卡红框放大）、`tv-0.1.14-focus-after-right.png`、`tv-0.1.20-home-final-focus.png`。
+### A. 已登录账号昵称/头像（新增 `net/AccountCenter.kt`、`QrLogin.fetchWebAccount`、`data/Store.accountProfile`）
+- 首页左上原「已登录·点击管理」纯文字改为紧凑账号名片：48dp 圆形 ImageView（背景 oval + clipToOutline，Coil 加载）＋粗体真实昵称＋「· 已登录」，整卡可点击进登录页；未登录仍显示默认图标+扫码提示。
+- 资料只读顺序：① `GET /reading/user/info/v1/`（带现有 Cookie/六头签名），按 `ugc_user.base_info`、`user_info.base_info`、`user_info`、`profile`、`author_info`、根 data 的 `user_name/screen_name/name/nickname` 与 `user_avatar/expand_user_avatar/avatar_url/expand_avatar_url/avatar` 解析；② 真机实测 info 返回 `uid=false name=true placeholder=false avatar=true`，老 Cookie 没存 UID，因此用已有 `QrLogin.fetchWebAccount` 读 `https://hongguoduanju.com/passport/account/info/v2/` 取 `user_id`（也取昵称/头像作兜底）；③ 资料缺少真实昵称或头像再 `GET /reading/user/profile/get/v?target_user_id=<UID>&user_id=<UID>`，按显式 user_id 校验不串他人资料；占位名「用户123456」「红果用户」或缺失不覆盖已有真实值。
+- 结果（uid/name/avatarUrl，非凭证）存 `hongguotv.xml` 的 `account_profile`，冷启先同步显示缓存再网络更新；退出登录清空资料与列表。日志只打 `nameLen/placeholder/avatar布尔/uidAvailable`，不打印昵称、头像 URL、Cookie、UID 原值或接口原始响应。
+- 实测：`账号资料已更新 nameLen=4 placeholder=false avatar=true uidAvailable=true`；首页真实圆形头像+「众神OB · 已登录」见 `tv-0.1.39-home-top.png`。
 
-### B. 播放「第1集片源获取失败」根因链（0.1.15–0.1.20，逐层打穿）
-1. **取流签名是旧协议**。`SignV5.buildPlaybackV5` 还是 PC 版旧的 `reading.snssdk.com/.../preload/v1` + emulator 布局 medusa（x-medusa 仅 916 字符）；上游现在一律回 HTTP 200 空 body。Android 日志 0.1.14：`v5取流响应 status=200 bodyLen=0`。
-   - 从 npm `openhongguo@0.4.1` 的 WASM 抓包确认它用 Go SDK 的 `POST api5-normal-sinfonlinea.fqnovel.com/novel/player/multi_video_model/player/v1`；成功响应 24KB JSON、5 个清晰度。
-   - 下载源码 zip 到 `tv\build\openhongguo-src\openhongguo-main`（GitHub codeload，仓库 main 2026-12-25 更新），逐文件对照 `internal/protocol/sign`。
-   - 先修了明显错误：`AesV3V5` 密钥扩展 `box[b].toInt()` 未 `and 0xFF`（ArrayIndexOutOfBounds Index -59）；`initial` 右移应是 `shr` 有符号；`getIvV5` 字节未按无符号 `and 0xFF`；AES 加密/解密的移位与 JS vs Go 均核对。与旧 PC JS 对照 AES 4 个 khronos 余数 SHA 全一致，但发现当前上游要的是 **Go SDK v04.10.03 的新版 medusa**（旧 emulator 布局 flags=4480 等已失效）：
-     - 新 `field13`：variant 由 `ivOf(...) & 15` 选择，只支持 **5（改版 MD5 压缩）与 12（原 hashF13V5 的 16 字节头 + 新 4 字节 APHash 尾）**，否则 `_rticket` 毫秒抖动重试；旧代码只接受 12，并且尾巴用旧 sumMd5。
-     - 新 medusa：**真实设备布局**（device block 到 field40；env fields 18/19/20；message field7 也带版本），flags=全零 8 字节，field21 `status=369`（377 会空响应），进程 PID/PPID/Launch/递增 counter；设备存储/内存由 `sha256("medusa-device\0"+deviceId)` 派生；JSON field24 新格式含 `sts/lp/fl/do:0`。
-     - 新 `x-helios` 仍 md5(le32(random)||"8662") 的 34 轮 ARX；`x-gorgon/ladon/argus` 这一路不用。
-   - Kotlin 在 `core/SignV5.kt` 内实现：`F13V5_*` 常量、`f13V5Tail`、`f13V5HeadMd5`、`f13V5Digest`、`medusaDeviceOf/DeviceBlock`、`currentMedusaV5`、并重写 `buildPlaybackV5` 为上述新 endpoint/参数顺序/UA/x-ss-stub/真实 x-helios/x-medusa。对照 Go 源码 golden 向量：variant5 测试向量 Kotlin 输出 `0f9a18cf…5030` 与 Go `f13V5` 完全一致；新 Kotlin medusa 长度 1104（与 SDK 工作包一致），把 Kotlin 重算的 medusa 放进新鲜 SDK 请求（同 URL/body/ts）实测返回 24,720B 成功；整套 Kotlin 请求用 SDK 身份发 Node fetch 返回 24,753B JSON。
-2. **旧设备身份会被风控**。TV 当时身份 `67494878912282` 用新签名+新协议仍回 200 空；用 openhongguo SDK 注入该身份也空；而 SDK 新注册的 Redmi 身份成功，**把身份换成 app 里 DeviceRegister 新注册的身份后新签名请求也成功（带不带登录 Cookie 都返回 24,753B）**。→ `PlayerActivity.resolveVariant` 在 v5 无结果时 `AppState.rotateIdentity()` 换新身份重试一次；仍失败才作罢。`Playback.fetchBatch` 的 catch 不再静默，打印 `v5取流批次失败…`。`Playback.requestSlice` 同时带上 `App.store.accountCookie`（登录 Cookie 与匿名身份独立，换身份不会掉登录）。当前电视身份已换成新注册的并被上游接受。
-3. **解析器把可用片源全丢了**。取流成功后日志 `v5 片源[…] codec=bytevc1 360x640 … spadeLen=52 key=true rawUrls=2 resolvedUrls=0 keySeed=false`，随后 `App 取流没有可播放片源`。原因：`Playback.resolveMediaUrl` 用 Kotlin `Regex("^https?://").matches(plain)`，**Kotlin 的 matches 是整串匹配**，带路径的 URL 永远 false（JS `test` 是前缀搜索）→ 全部 URL 被丢。改成 `containsMatchIn` 后 5 个档位 `resolvedUrls=2`，`parseModel` 产出 360p/480p/540p/720p/1080p bytevc1 变体。
-4. **数据源在加载线程访问 ExoPlayer**。0.1.18 拿到片源但播放器报 `ERROR_CODE_IO_UNSPECIFIED`；全量 logcat：`ExoPlayerImpl.getCurrentTimeline ← PlayerActivity.getCurrentContentKey(PlayerActivity.kt:155) ← createDataSource.open`，异常 `Player is accessed on the wrong thread. Current thread ExoPlayer:Loader... Expected main`。`currentContentKey` 原用 `player?.currentMediaItem?.mediaId`。→ 新增 `@Volatile activeVid` 与 `@Volatile activeContentKey`，在 `playEpisode` 主线程确定 Variant 时写入快照；`currentContentKey` 只读 activeContentKey，不再访问 player，也不从 prefetch 猜（prefetch 可能是另一路加密变体）。
-5. **CENC 加密流不能靠整段 CTR 解**。0.1.19 不再 wrong-thread，但 ExoPlayer `UnrecognizedInputFormatException`。抓媒体文件分析：原始 MP4 头是明文 `ftypisom…`，moov 中有 `encv/hvc1/tenc/senc/saiz/saio`，是标准 **CENC 样本级加密**（bytevc1），而 `CencDecryptDataSource` 从文件偏移0整段 AES-CTR 解密会把 ftyp/moov 头也解坏（试算 CTR 后头部乱码）。PC 用 ffmpeg/mpv 能解；TV 没实现样本级解密。
-   - 当前方案（0.1.20）：`resolveVariant` **优先调官网公开明文源** `POST https://hongguoduanju.com/api/video/protected/fallback-play-info {"item_id": vid}` → `main_url` 是明文 H.264 `avc1` MP4（约 9MB，无 tenc/senc，浏览器 UA 200），直接交给 ExoPlayer，`contentKey=null`。公开源拿不到时才走 v5 加密（现阶段会失败）。
-   - 为避免 active prefetch 选了 v5 加密片源、当前播放却是公开源导致误解密，`activeContentKey` 只来自最终选中的 Variant（公开源为 null）。
-   - 验证：0.1.20 实际点播放，`logcat-0.1.20-playing.txt` 中 `取流命中公开明文源`、`OMX.MS.AVC.Decoder` 初始化 360x640 video/avc、`OMX.google.aac.decoder` 进入 Executing、`To NativeWindow 1`，并截到真实播放画面 `tv\build\tv-0.1.20-playing.png`。
+### B. 首页四个独立个人区块（`AppState.refreshPersonalData` + `MainActivity.renderPersonalBlocks`）
+- 推荐流下方依次 **观看历史 / 我的收藏 / 我的点赞 / 我的预约**，各是独立标题+数量+卡片行，不再混在一条「继续观看」。四类并发刷新，单类失败只在自己区块提示可重试，不清空其它；回到首页自动重拉。卡片点击进现有详情。
+- **观看历史**：继续取 `CloudSync.pullHistory` 的云端 `read_history/list/v` 全部分页（已登录取云端优先、未登录/首次加载或云端空时本机历史兜底），每行最多20张，角标「看到第N集」。实测云端57部。注意旧本机历史仍保留，云端正常会替换显示。
+- **我的收藏**：实测新路径 `GET /reading/bookapi/bookshelf/video/list/v1/?target_user_id=<UID>` 返回 `data.video_shelf_info[]`，兼容旧 `/list/v`；过滤 `is_delete/is_deleted/deleted`，19位 `series_id` 全字符串，按 `collect_time` 新→旧。书架只给 ID，先调官方批量 `/novel/player/multi_video_detail/preload/v1` 补标题/封面；该接口在电视回 HTTP200空体（专用 V5 详情签名，普通云签名不适用），故自动改用现有已验证的 `SeriesApi.fetchSeriesDetail` 逐部补全（每行最多补前8部缺资料，其余保留「剧集信息暂未加载」占位，不丢收藏身份）。真账号1部收藏补全 `1/1`，真实封面+标题+「已收藏」，见 `tv-0.1.39-home-sections-a.png`。
+- **我的点赞**：`GET /reading/ugc/action/mget/v?object_type_list=6,15,10&action_type=3&offset=…&count=100`，逐页 `mixed_data_list[].video_data`（`video_detail` 补标题/封面，`user_digg_timestamp_ms` 排序，`vid` 去重）。**action_type=3 才是真账号当前点赞列表**，旧 type=1 会返回空；按剧聚合，多集赞角标「已赞N集」，单集「已赞」。仅真实已赞集，不用整剧热度冒充。实测1部、2集不同VID → 「已赞2集」，真实封面标题，见 `tv-0.1.39-home-sections-a.png`。
+- **我的预约**：`GET /reading/user/subscribe/list/v1/?tab_type=13&subscribe_order_type=0&swipe_type=0&need_calendar_schema=false&limit=20&offset=…&subscribe_offset=0&is_online=false/true`，分别读待上线/已上线，带服务端 `next_offset/session_id` 翻页；取 `subscribe_data` 标题/封面/series_id，行封面/名称兜底，角标「待上线」/「已上线」。实测待上线1部《盲眼孟先生第三季》，真实封面+标题+「待上线」，见 `tv-0.1.39-home-sections-b.png`。
+- 首屏个人刷新只读接口、不改云端记录；约1.6–3.9s内全部到齐（资料/历史/点赞/预约并行，点赞和预约先回，收藏缺资料走逐部详情较慢）；修复后收藏有真实封面。数据模型 `AccountSeries`、`AccountSection(items,total,loaded,error)`，curRevision驱动重绘；刷新时若焦点在个人卡片，按 `PosterCard.tag=seriesId` 恢复，不把焦点抢回顶部。
 
-### C. 前一阶段已修并保持的（详见 git 历史/旧版本文档）
-- 自更新发布链路：`tools\publish.ps1` 以 build.gradle.kts 为唯一版本源，校验 output-metadata，sha256 清单，UTF-8 BOM；隐藏后台启动。
-- PureSign x-medusa v3：AES 轮次 `1..2`、`shl 5`、messageRand 无符号；feed/search/detail 全部恢复。
-- 主线程 UI：Main/Search/Detail/Player 协程主线程启动、阻塞取流 withContext(IO)；推荐/搜索/详情正常渲染。
-- 扫码：QrLogin 取码后 Base64/PNG 解码校验，失败重试3次；过期/失败确认键重取。
-- 搜索：GET sinfonlinea `search/tab/v` 六头签名，解析 search_tabs→tab11→video_data，show_type=369 & raw_book_name 过滤，封面 HEIC→webp。
-- 详情：`_ROUTER_DATA` 从捕获组 `{` 开始；分集 POST `novel/player/video_detail/v1` 取全 84 集。
-- 检查更新提示：推荐成功后 `statusText.visibility=GONE` 会隐藏提示，回调里重新 `VISIBLE`。
+### C. 真人 / 漫剧 / 电影分类（`MainActivity` 分类胶囊 + 新增 `net/MovieFeed.kt`）
+- 顶部推荐标题上方三胶囊，文案精确「真人」「漫剧」「电影」。选中=实心珊瑚红+白字（获焦额外白描边）；未选中默认深色卡片，获焦红描边白字。点击/OK切换，左右可换，焦点留在分类按钮不自动跳走，↓进入新分类卡片行。初始仍自动聚焦真人推荐首卡。
+- 真人 → 现有 `Feed.fetch("short_play")` distribution landpage，实测18条；漫剧 → `Feed.fetch("comic_series")` 实测18条，真实漫画封面（0.1.39最终复验 `tv-0.1.39-category-comic.png`；首次0.1.35 `tv-0.1.35-category-comic.png`）。两路缓存键与网络重试保留；切换分类取消旧协程并带 `feedRequestSeq` 序号校验，旧分类迟到结果不覆盖新分类，不沿用旧分类的 `seenSeries/sessionId`。
+- 电影 → `MovieFeed`：从开源 openhongguo SDK 的已核对频道协议移植，`GET /reading/bookapi/bookmall/tab/v?tab_type=14&offset=0&client_req_type=3&bottom_tab_type=0&bottom_tab_type_list=7,0,1,2,3,4`，再取官方返回的 `session_id/cell_id/show_type/client_template`，`GET /reading/bookapi/bookmall/cell/change/v?...` 补「为你推荐」无限流。设备参数/ts/_rticket/六头Gorgon+Medusa与现有搜索GET同族，`_rticket`抖动分支0。解析 `data.tab_item[tab_type=14].cell_data[]` 递归 `video_data`/`cell_data`，按 series_id 去重，标题/封面取真实电影海报，duration已是秒所以角标转「89分钟」等。实测 `items=25 首部=我心依旧 续页句柄=true`，写缓存 `feed_film.json` items=25（首次 bytes9028，最终复验9042，封面签名参数会随请求变化）；首次网络1786ms（0.1.35首测1549ms），电视真实显示《我心依旧》《大学生轶事》《水浒传》《一剪梅》《雷锋》等25部封面与时长（0.1.39最终截图 `tv-0.1.39-category-film.png`，早期 `tv-0.1.35-category-film.png`）。点《大学生轶事》正常进入详情，全1集、简介/播放按钮/选集1，网络1377ms（`tv-0.1.35-film-detail.png`）；电影分类不做短剧逐张详情预热，避免首屏额外负载。
+- 0.1.39 最终版真遥控复验：冷启自动聚焦真人推荐首卡（uiautomator focused 节点 bounds `[35,375][393,687]`）；UP → 无焦点的分类栏落在「漫剧」红描边，RIGHT → 「电影」，OK → 加载电影25部且焦点仍在实心红的电影胶囊；再 LEFT →「漫剧」，OK → 显示漫剧18部。0.1.35 阶段另实测从电影胶囊 DOWN 进入电影卡片红色放大环、OK 进入《大学生轶事》详情全1集/简介/播放。冷启最终日志 `build/logcat-0.1.39-final.txt`，分类最终截图为 `tv-0.1.39-category-film.png` / `tv-0.1.39-category-comic.png`。
 
-## 三、版本轨迹（0.1.14 以后）
+### D. 首屏焦点回归修复
+- 现象：新版冷启首页无任何视图获焦，按第一下方向键才出现焦点。日志显示 `首屏焦点 post 请求 ok=false focused=false attached=true windowFocused=false`；`dumpsys window mInTouchMode=true`（此前 adb tap 安装器/滑动使电视处于 touch mode），`PosterCard.isFocusableInTouchMode=false` 导致代码 requestFocus 失败，而实体遥控方向键会先退出 touch mode 所以按键后才正常。
+- 修复：PosterCard `isFocusableInTouchMode=true`（保留 true的focusable），并在 `onWindowFocusChanged(true)` 布局后若仍 `currentFocus==null` 延迟350ms补一次；只有仍无焦点才补，用户已经按键/滑动产生焦点就不再抢。0.1.39 实测 post 直接成功 `ok=true focused=true`，UI dump focused节点为首卡；滚到下方点/滑后返回仍可遥控。未改播放器/切集/进度条/弹幕相关0.1.33逻辑。
 
-| versionName | code | 内容/结果 |
+### E. 版本轨迹（本轮）
+| 版本 | code | 说明 |
 |---|---|---|
-| 0.1.13 | 14 | 上轮最终版（feed/search/详情/二维码已好；焦点/播放未修） |
-| 0.1.14 | 15 | 焦点高亮+缩放、按钮/选集可聚焦；SignV5 明显错误修掉；播放仍空响应 |
-| 0.1.15 | 16 | 移植当前 Go SDK 新版 medusa/field13/endpoint + 风控自动换身份；取流返回 24KB，但解析 resolvedUrls=0 → 无片源 |
-| 0.1.16 | 17 | URL scheme 正则修好，5 档片源解析成功；但数据源 wrong-thread → IO_UNSPECIFIED；同时修正首页首卡初始焦点 |
-| 0.1.17 | 18 | 单条片源日志诊断（codec/分辨率/url数） |
-| 0.1.18 | 19 | 修 Regex.matches→containsMatchIn，resolvedUrls=2；ExoPlayer 报 UnrecognizedInputFormat（CENC整段误解密） |
-| 0.1.19 | 20 | activeVid/contentKey 快照修 wrong-thread；仍 UnrecognizedInputFormat → 判定 CENC 问题 |
-| 0.1.20 | 21 | 优先公开明文 H.264 源，实际播放成功（硬件解码+画面）；最终当前版 |
+|0.1.34|35|首版接入资料/四区块/分类；电视真实接口四类数据到齐，收藏标题占位，账号名片占满顶栏|
+|0.1.35|36|账号名片紧凑；收藏批量接口空体后逐部详情补全1/1；四区块真实封面标题；分类成功|
+|0.1.36|37|尝试窗口焦点补首卡，实机发现post返回false|
+|0.1.37|38|首屏焦点诊断日志，定位touch mode|
+|0.1.38|39|窗口获焦后延迟350ms补焦，仍false|
+|0.1.39|40|**最终**：PosterCard支持touch mode获焦，冷启首卡直接成功；其余沿用0.1.35已验证功能。发布sha见顶表|
 
-dist 中保留诊断中间包，属本轮产物，是否清理另行确认。
+最终证据：`tv-0.1.39-home-top.png`（首卡红环+账号头像昵称+三分类+历史57）、`tv-0.1.39-home-sections-a.png`（历史尾部+我的收藏真实封面+点赞）、`tv-0.1.39-home-sections-b.png`（点赞+预约）、`tv-0.1.39-category-comic.png`、`tv-0.1.39-category-film.png`、`tv-0.1.35-film-detail.png`、`build/logcat-0.1.39-final.txt`。全部实际电视验证；账号名/头像为真实登录账号，不在文档/日志抄录凭据。
+
+---
+
+## 八、2026-12-25 16:30–17:20 改动（0.1.32 → 0.1.33）
+
+### A. 遥控上下键切集（`ui/PlayerActivity.kt`）
+- `dispatchKeyEvent`：仅当控制条隐藏时拦截 `KEYCODE_DPAD_UP/DOWN`（DOWN 触发、UP/长按 repeat 消费不重复切）；控制条显示时上下仍用于焦点导航，不误切集。
+- `switchEpisodeByKey(delta)`：上=-1、下=+1；加载中显示 transient「正在加载，请稍候…」不重复操作；越界显示「已经是第一集了／已经是最后一集了」；正常时先 `reportProgressNow()` 再 `playEpisode(target, 0L)`，log 形如 `遥控下键切集：第30集 -> 第31集 vid=… 预加载缓存=true`、`遥控上键切集：第31集 -> 第30集 …`。预加载缓存存在时直接起播，无预加载仍沿中央转圈，不新增提示 UI。
+- 0.1.33 强化返回键：此前控制条可见时 BACK/ESC 的 DOWN 收起控制条后，紧随的 UP 未消费；新增 `swallowedBackKeyCode` 连同 repeat/UP 一起吞掉，确保同一次返回只关控制条。电视实测中键→BACK，Activity 仍为 `PlayerActivity`，截图 `tv-0.1.33-after-back.png` 无控制条且弹幕/画面继续，没有退出到详情。
+- 0.1.33 电视按键实测（logcat）：17:14:09 `第30集→第31集`，缓存命中；17:14:19 `第31集→第30集`，缓存命中。0.1.32 时测过 1→2（预加载缓存命中）、2→3；先前自动连播 26→27→28 保持。直切时内存中详情页集数顺序为全集列表，不依赖进度上报成功。
+
+### B. 进度条聚焦只“稍微提亮”
+- 原因定位：旧 `updateSeekBarStyle` 在获焦时换红色外框/加粗等强高亮（截图中大红框）与播放器整体安静底栏不衬。
+- 现实现：始终 `seekBar.background=null`，不画外框，不改轨道厚度/高度；获焦仅把进度色 `#FF2E4D→#FF7386`、底轨色 `#596170→#8E98A8`、thumb `#F2F3F5→#FFFFFF`、alpha `0.88→1` 提亮一档，失焦恢复。文字/弹幕胶囊焦点仍保留较克制描边，属于可点击按钮，不与进度条混淆。
+- 证据：`tv-0.1.33-size-small-focus.png`（按钮获焦、底部只有细进度条）、`tv-0.1.33-controls.png`（中键刚呼出默认聚焦进度条仍无红框）；0.1.32 `tv-0.1.32-controls-focus-seek.png`。
+
+### C. 为什么图片缓存了仍慢 & 数据缓存/预热
+- **定位**：Coil 只缓存封面位图，启动页等待的是推荐接口；点卡片后详情页又同步等待详情接口，所以“图片在磁盘”不等于“页面有数据”。升级后首个冷启还遇到身份风控一度等推荐网络 18.314s（见旧诊断），之后同一身份正常。
+- **实现**：新增 `net/ContentCache.kt`，文件位于 `context.cacheDir/content_cache`，写临时文件再原子改名、损坏/截断 JSON 自动当无缓存；推荐键 `feed_short_play.json`（10分钟 TTL，序列化现有 FeedItem 数据结构），详情键 `detail_<seriesId>.json`（6小时 TTL，全量集数一并落盘）。
+  - `MainActivity.loadFeed(reset)` 先同步读磁盘缓存：命中立刻清行/重置焦点/`addFeedRow`/隐藏 loading，不再等网络；10分钟内新鲜则直接不发推荐请求；过期仍保留旧内容并后台刷新，新数据回包才替换并存盘。成功后调用 `warmDetailsInBackground(items.take(8))`，把前8张尚未新鲜的详情串行取回并缓存，冷启动后进这些详情不用再等接口。
+  - `DetailActivity.loadDetail` 先同步读 `loadDetail(seriesId)`：命中立即 `bind`（封面由 Coil 磁盘缓存命中），首屏无需加载占位网络；6小时内直接 return；过期/无缓存才走 `SeriesApi.fetchSeriesDetail`，成功回写；过期刷新失败保留旧详情；新旧内容等价时不重复绑定。
+  - 缓存在 `cacheDir`，系统/用户“清除缓存”会回收（不要清应用数据，否则登录与设置丢失）；被回收后自动回退网络，不妨碍正确性。
+- **实测**：0.1.32 升级后首启推荐网络 18.314s（一次性旧身份风控），同次后台预热前8张详情完成并落盘；之后第二次冷启 `Start proc 17:05:02.620 → Displayed +2s467ms`，`启动命中推荐缓存 items=18 … 直接渲染`、`推荐缓存仍新鲜…跳过网络请求`，cache 日志 17:05:04.490。详情点首卡 `详情命中磁盘缓存 seriesId=7463112267664460824「荒年全村饿我家满谷仓」全60集 ageMs=67079 首屏=154ms`，截图 `tv-0.1.32-detail-cache-hit.png`。
+- **0.1.33 复验**：17:18:27.706 冷启缓存已过期（ageMs=832328）：`启动命中推荐缓存 items=18 ageMs=832328 直接渲染`（约1.8s即出首页，已渲染后才等网络），约2.4s后网络返回18条并写盘/替换，不白屏；`am start -W TotalTime=3069ms`。第二次进入首卡（新推荐流）`详情命中磁盘缓存 seriesId=7554359965050211353「年代翻身离婚你说的后悔别找我」全60集 ageMs=870440 首屏=104ms`，截图 `tv-0.1.33-detail-hit.png`。结论：数据等待/白屏已消掉，剩余约2–3s主要是 Android 冷进程启动+首帧，属系统/Compose开销而非接口等待。
+- 数据缓存位置和TTL只在 `ContentCache.kt` 顶部改常量即可；缓存值来自正常接口原样，不含凭据。
+
+### D. 弹幕文字大小调节（`DanmakuView.kt` + `PlayerActivity.kt`）
+- 控件：在已有右上行「弹幕 开/关」右侧加「字号 小/中/大」胶囊（间距16dp，右对齐）；两者均可聚焦，D-pad ←/→ 互切、↓ 回进度条，OK 在字号上循环 `小(18)→中(22)→大(26)→小`；`Settings.danmakuSize` 默认22并持久化，`App.store.settings.copy` 保存，重启保留（0.1.33 最终实测持久化值 `danmakuSize":"22`，电视已回中号）。
+- 绘制：`DanmakuView` 原字号硬编码改为 `textScale`（小0.82/中1.0/大1.24），`recomputeMetrics(w,h)` 以 `max(34px, min(w,h)*0.052)*textScale` 重算真实字号、字距与车道数；`setTextScale` 变更后重算 metrics、清空活动/对象池、`lastTimeSec=-1` 从当前时间窗重建，不残留旧字号。控制条/加速数据源时旧日志：中 `56.16px / 9车道`，小 `46.0512px / 11车道`，大 `69.6384px / 7车道`。
+- 视觉实测（本剧真实滚动弹幕）：`tv-0.1.33-danmaku-medium.png` 中号实际弹幕并显示「字号 中」；`tv-0.1.33-danmaku-large-actual.png` 大号多行实际弹幕并显示「字号 大」；日志 `17:15:59 弹幕字号切换 scale=1.24 文字=69.6384px 车道=7`、`17:16:07 弹幕入队 … textSize=69.6384 … lanes=7`，实际 onDraw/上屏。恢复中号日志 `17:17:54 弹幕字号切换 scale=1.0 文字=56.16px 车道=9`、`弹幕字号 -> 中 (22)`。`tv-0.1.33-danmaku-large.png` 是切换瞬间只带控件的补充截图（实际滚动大字以上一张 actual 为准）。
+- 注意：切字号会清空当前屏的字幕并从当前位置重新发射（可能短暂少几条，正常视频继续），不会永久跳过；该剧上游无弹幕时仅控件/日志切换不显示字，属接口无数据，不回归真实弹幕剧。
+
+### E. 版本与验证轨迹
+| 版本 | code | 说明 |
+|---|---|---|
+|0.1.32|33|四项功能落地：上下键切集、进度条仅提亮、推荐/详情缓存与预热、字号胶囊；0.1.32 电视实测切1→2→3/30↔31、缓存数据合格|
+|0.1.33|34|**最终版**：新增 `swallowedBackKeyCode` 强化收起控制条返回键，防止返回 UP 漏给 Activity；其余同0.1.32。发布 `version.json` sha256 `811a0682629edf788d41237470741dcff868bc00c9ccc23b503e793b0c680184`，app 自动更新安装 lastUpdateTime `2026-12-25 17:12:12`。电视验收：冷启缓存、详情104ms、上/下切集30↔31、中键→BACK不出播放、真实中/大弹幕及恢复中号。
+- 设备最终行为：0.1.33 已安装且是最新；电视最终停留在首页（home截图 `tv-0.1.33-home.png`）；测试后弹幕开、字号中、已登录未改动。证据均为 `tv\build\`。
+
+---
+
+## 六、2026-12-25 16:00–16:26 改动（0.1.25 → 0.1.31，历史）
+
+### A. 弹幕为什么“没实现”——三个叠加的真实原因
+原代码已有 `Danmaku.fetch`、`DanmakuView` 和 `preloadDanmaku`，但实际不出字：
+1. **时钟不前进**：`DanmakuView.updatePosition` 只在 ExoPlayer 状态/播放态变化时被调一次，`positionMs` 几乎固定；每帧 tick 用的还是这个旧值，正常播放不再发射新弹幕。→ 给 `DanmakuView` 增加 `timeProvider: (() -> Long)?`，PlayerActivity 设 `{ player?.currentPosition ?: 0L }`；每帧用真实 `System.nanoTime()` 求 dt（上限0.1s）；暂停冻结；seek 跳变（后退>0.75s或前进>3s）清屏并按新位置重建发射索引。
+2. **数据晚到吞掉最早弹幕**：setData 后 `lastTimeSec=-1` 触发重建，旧二分用 `items[mid].time < timeSec`，若数据在播放1.5s才回来，1.31s首条会被永久跳过。→ 改为 `target = timeSec - 2.5` 宽容窗口，保留2.5秒内该发未发的；日志「弹幕时钟从 0.49s 发射，起始索引=0/14」→「弹幕发射 t=1.31s…」。
+3. **最致命：车道被 reset 清空**：`DanmakuView.reset()` 里 `scrollLanes.clear()`，而 `setData(data)` 会调用 reset，把 `onSizeChanged` 按画布高度建好的车道全删了。此后 spawn 进入滚动分支 `lane<0` 直接 return，表面上有“弹幕发射”日志，active 永远0，onDraw无内容。→ reset 只把每条 Lane 的 readyAt/width/speed 归零，不清空列表；`setDanmakuEnabled(true)` 时重置 lastTimeSec。修复后日志 `弹幕入队 active=1 lane=0 lanes=9 x=1920 y=10.0 textSize=56.16 widthPx=864.864 speed=309.4`、`弹幕onDraw active=1 enabled=true willNotDraw=false view=1920x1080 first=(1914.9,10.0)`，截图 `tv-0.1.31-danmaku.png` 顶部两行白字黑描边「为张旋而来[鼓掌]…」「[思考]这剧太好看了，导演太会选角了…」正常滚动。
+- 同步优化：弹幕层从 AspectRatioFrameLayout 移到 root 层并排在 SurfaceView 之后（root 层级 1920×1080，文字56px、9条车道，白字黑描边 opacity0.85）；`init{setWillNotDraw(false)}`；可读性提高；开关关闭立即 active.clear + invalidate，开启后从当前时间±2.5窗口继续，不补发旧弹幕；数据返回若已切集（activeVid/episodeIndex不匹配）丢弃，避免上一集弹幕盖新集。
+- 拉取条数上游会波动：同一 ep1 多次 `ok=true total=14` 或 `total=12/261`，接口都真实返回并正常显示；日志 `弹幕加载 vid=… ok=true total=… first=…` 可查。
+
+### B. 遥控中键控制层（全代码绘制，无新依赖）
+- `PlayerActivity.dispatchKeyEvent` 拦截 `DPAD_CENTER / ENTER / NUMPAD_ENTER / BUTTON_A`：隐藏时 → `showControls()`；显示时：焦点在弹幕开关 → 切换；在进度条 → 播放/暂停；其他 → 聚焦进度条。`BACK/ESCAPE` 在控制层可见时先隐藏，不退出播放。
+- `buildControlsOverlay`：底部纵向 LinearLayout，上排右对齐 TextView「弹幕  开/关」胶囊（开=红底白字、关=深灰底描边；获焦亮色描边）；下排 `当前时间 mm:ss` + `SeekBar(max=1000,红色进度/白thumb)` + `总时长`。0.1.25 时 `SeekBar` 获焦曾显示红描边放大（已废弃；0.1.32 起改为仅颜色轻提亮，无红框，见第八节 B）。
+- 点击/遥控左右调 SeekBar `onProgressChanged(fromUser)` → `player.seekTo(dur*progress/1000)`；进度每250ms刷新；用户调整后550ms内不回写避免抢滑块；↑↓通过 `nextFocusDownId/nextFocusUpId` 在开关↔进度条移动；6秒自动隐藏（每次按键重计时）。
+- 验收：`tv-0.1.25-controls-visible.png`（进度01:22/01:57 + 弹幕开胶囊 + 进度条红框）；`tv-0.1.31-danmaku.png`（控制层和弹幕同时可见）；日志 `遥控中键：显示播放控制条 + 弹幕开关`、`弹幕开关 -> 关/开`。用户当时也用实体遥控实际切换过。
+
+### C. 防屏保
+- 参考 `D:\code\安卓\安卓tv\app\src\main\java\com\livetv\MainActivity.kt`：
+```
+// Otherwise the TV's screensaver kicks in during playback.
+window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+```
+- 在 `PlayerActivity.onCreate`、`super.onCreate` 后立即加同一句；无需 WAKE_LOCK 权限。`dumpsys window windows` 中 PlayerActivity `fl=KEEP_SCREEN_ON … HARDWARE_ACCELERATED`；`dumpsys power` mWakefulness=Awake、SCREEN_BRIGHT_WAKE_LOCK uid1000 WorkSource{10070} 活跃。Activity 销毁/退出自动释放。
+
+### D. 图片缓存 + 文件/数据缓存
+- `App` 实现 `coil.ImageLoaderFactory`，`newImageLoader()`：`memoryCache maxSizePercent(0.20)`、`diskCache directory(cache/image_cache) maxSizeBytes(256MB)`、`respectCacheHeaders(false)`（签名URL参数变化仍命中）、crossfade。启动日志 `封面图片缓存启用 memory=20% disk=/data/user/0/com.zhongshen.hongguotv/cache/image_cache max=256MB`；实测 `du -sk cache/image_cache`≈81776KB，多个hash文件。占位图 `R.drawable.app_icon` 新品牌矢量。
+- 视频缓存：`Mp4CencDecryptor.cachedFile(context,vid)`；`prepare()` 用 `ConcurrentHashMap<String,Any>` per-vid 锁，同一集预加载和前台调用串行，后到者直接命中已解明文；缓存目录 `cache/decrypted/v5-<vid>.mp4`。
+- 预加载调度：`playEpisode` 起播后 `prefetchNeighborhood(index)`：先 `Playback.fetchBatch([index-1,index,index+1])`，若为空/缺（典型：直接命中明文缓存没走 resolveVariant 换身份）自动 `rotateIdentity()` 再取 missing；成功后对 `index+1` 取 `Playback.pickVariant`，非缓存则后台 `Mp4CencDecryptor.prepare`。日志「下一集预加载开始 ep=… vid=… 1080p 1080x1920」「CENC 下载加密源 …」「下一集预加载完成 ep=… size=… 耗时=…ms」。注意预加载不阻塞当前播放；只预下一集，不主动预上一集文件。
+- 预加载实效：ep31开始播放后 ep32 2.58s预完成；ep31结束自动切 ep32 直接「预加载明文缓存命中」，同时开始预加载 ep33，3.15s后完成14.58MB。证据 `logcat-0.1.31-loading-ep31.txt`、`tv-0.1.31-autonext-ep32-cache.png`。
+
+### E. 未预加载中央加载动效
+- `buildLoadingOverlay()`：居中深色圆角（#E612151C, radius28dp）卡片，内部 `ProgressBar(progressBarStyleLarge)` 染色 `hg_accent #FF2E4D` 自旋 + 24sp白色文案；`showLoading(text,vid)` / `hideLoading(vid)`。
+- 触发逻辑：`playEpisode` 先 `cachedFile`；有缓存直接起播不显示；无缓存立即 `showLoading("正在加载第N集…",vid)`；「正在加载剧集…」用于等详情。`resolveVariant`→v5→`Mp4CencDecryptor.prepare`→ExoPlayer prepare 期间保持；`onPlaybackStateChanged(READY)` 或 `onIsPlayingChanged(true)` 才隐藏；`onPlayerError`/异常 `showError` 同时隐藏。
+- 实测：点第31集（未预加载）截到居中红色转圈卡片 `tv-0.1.31-loading-ep31.png`；随后日志 v5 1080p 未预加载 12.87MB 解密完成并出画（`tv-0.1.31-ep31-played.png`）。自动切预加载好的 ep32 不显示转圈。
+
+### F. 应用 LOGO / 图标 / Banner
+- 生成脚本 `tv\tools\generate_brand_assets.py`（Pillow+numpy，可重跑）：
+  - `build/brand-master-1024.png`：珊瑚红(255,80,86)→深玫红(218,16,60) 渐变圆角方，左上柔光；白色播放三角带投影；右上两颗金色四角星；圆角/圆形透明蒙版。
+  - `res/mipmap-{mdpi48,hdpi72,xhdpi96,xxhdpi144,xxxhdpi192}/ic_launcher.png` + `ic_launcher_round.png`。
+  - `res/drawable-nodpi/brand_logo.png` 512、`tv_banner.png` 1280×720：深色渐变+左侧红色柔光，左边图标330px，右边「众神短剧」104px粗体+红色「TV」胶囊+副标「热门短剧 · 超清畅看」。
+  - `res/drawable/app_icon.xml` 改为红色圆角方+白三角+金星矢量，供 PosterCard/Detail 占位。
+- `AndroidManifest.xml` application 和 MainActivity：`android:icon="@mipmap/ic_launcher"`、`android:roundIcon="@mipmap/ic_launcher_round"`、`android:banner="@drawable/tv_banner"`。aapt2 badging：application-icon-120/160/…/640 均指向 mipmap ic_launcher.png。
+- 电视实测：TCL 桌面对更新后的旧图标有缓存，首次进「我的应用」仍显示旧深色空块；`adb shell am force-stop com.tcl.cyberui` 再按 HOME 重启桌面后，新红色播放键 LOGO 正常显示。最终截图 `tv-0.1.31-tv-launcher-apps2.png`。**若用户看到旧图标，重启一次电视/桌面即可刷新。**
+
+### G. 本轮版本轨迹（均为诊断递进）
+| 版本 | code | 说明 |
+|---|---|---|
+|0.1.25|26|弹幕时钟/控制条/防屏保/图片缓存/下一集预入/中央转圈/新LOGO 首版；发现弹幕有spawn日志但不出字|
+|0.1.26|27|加 spawn 日志与2.5s晚到宽容|
+|0.1.27|28|弹幕层移到root高位，确认onDraw能跑但active=0|
+|0.1.28|29|加 onDraw/willNotDraw 诊断日志|
+|0.1.29|30|显式 setWillNotDraw(false)；仍active=0，继续查车道|
+|0.1.30|31|加弹幕入队日志，确认lane<0|
+|0.1.31|32|**最终**：reset 不清空 scrollLanes，弹幕成功入队并显示；自动切集缓存命中、loading、LOGO 均已验收|
+
+最终证据：`tv-0.1.31-danmaku.png`（真实弹幕+控制条）、`tv-0.1.25-controls-visible.png`、`tv-0.1.31-loading-ep31.png`、`tv-0.1.31-ep31-played.png`、`tv-0.1.31-autonext-ep32-cache.png`、`tv-0.1.31-tv-launcher-apps2.png`、`logcat-0.1.31-danmaku.txt`、`logcat-0.1.31-loading-ep31.txt`；品牌预览 `brand-icon-preview.png`、`brand-banner-preview.png`。发布 pid 以文件为准。
+
+---
+
+## 历史（0.1.24 及以前，仍然有效）
+
+## 二、本轮关键：为什么“只能播前几集” & 怎么打通全量 App v5
+
+### 1. GitHub 最新协议核对
+- API `repos/beilunyang/openhongguo`：`pushed_at 2026-12-23 13:43:40`，最新 tag/release **v0.4.2**（12-23）；无更新 tag。本地 14:21 下载的 main zip 已包含 v0.4.2（其 `internal/protocol/sign` 最新提交 `730b6c37 fix(sign): zero device risk flags…`）。
+- v0.4.2 变更：内置签名把 x-medusa/x-gorgon 风险 flags 置零（此前 0.4.1 内置为 `04 05`，详情/播放接口回空）；播放请求保留 x-medusa。我们的 Kotlin `SignV5.kt` 已是新 medusa（真实设备布局、field21=369、flags 全零）；x-gorgon/x-argus 该 v5 路由不用。
+- `node_modules/openhongguo` 现为 0.4.2（`package.json` `"openhongguo": "^0.4.2"`）。0.4.2 的 `resolvePlayback` 实测仍返回受保护流（`protected:true`、`encryption:"cenc-aes-ctr"`、`contentKey.key`），全量集只能走它，但 TV 需要自己解 CENC。
+
+### 2. 上版 0.1.20 为什么只前几集
+0.1.20 为避 CENC 改成优先 `https://hongguoduanju.com/api/video/protected/fallback-play-info` 的公开明文 MP4；此接口只对部分免费/预览集有货，所以“只能播前面几集，不是最新 App 路线”。0.1.21 已改回 v5 优先，但直接交给 Media3 ClearKey DRM 失败（见下），0.1.22 起改为自己解密。
+
+### 3. 本轮失败过的方向（别再走）：Media3 ClearKey DRM 不适用于整样本加密
+0.1.21 给 ExoPlayer 装了 `DefaultDrmSessionManager(CLEARKEY_UUID, FrameworkMediaDrm)` + 动态 license。TV 固件确实有 `/vendor/lib/mediadrm/libdrmclearkeyplugin.so`、`DrmUtils` 也列出 clearkey@1.0~1.3，但 Media3 `Mp4Extractor.readSample` 在读 HEVC NAL 长度前缀时就报 `ParserException: Invalid NAL length`（`Mp4Extractor.java:936`），**根本没有走到 DRM 回调**。原因：该流是整样本加密（senc flags=0、无 subsample），HEVC length 前缀也在密文里；ExoPlayer 设计假定 NAL 长度可见（通常 subsample 加密），所以整样本 CENC 不能直接喂 ExoPlayer DRM。ClearKey 代码已从 PlayerActivity 移除。
+
+### 4. 当前实现：纯 Kotlin MP4 CENC 逐样本解密（`net\Mp4CencDecryptor.kt`）
+参考 `openhongguo` Go 版 `internal/media/media.go`（其 Decrypt 也是把 content key 交给 ffmpeg 重写 MP4）；TV 没 ffmpeg，于是用 JCE AES/CTR 自实现同样效果。
+
+流程（`PlayerActivity.playEpisode`）：
+1. `resolveVariant(vid)` 走 `Playback.fetchBatch` → `SignV5.buildPlaybackV5` 得 App v5 变体；`Playback.pickVariant` auto 选最高1080p（1080×1920，字节码 bytevc1→HEVC，码率约774kbps）。
+2. `Playback.parseModel` 从 `encrypt_info` 同时取 `spade_a`（Spade.deriveContentKey→16B CENC content key，hex）与 `kid`（16B）；`Variant` 新增 `keyId`。实测第1集 `key=fbe4e882…0d46 kid=6b194362…ebeb`，与 openhongguo 0.4.2 返回的 contentKey 一致。
+3. `Mp4CencDecryptor.prepare(context, variant, vid, UA)`：下载原始加密 MP4（HttpURLConnection，浏览器桌面 UA，备用 backup_url 逐个试）到内存；已解密缓存 `cache/decrypted/v5-<vid>.mp4` 存在直接复用。
+4. `decryptMp4(src,key)`：
+   - 解析 moov/trak/mdia/minf/stbl；对每条轨找 `senc`（stbl 内）与 `tenc`（在 encv/enca→sinf→schi 内，直接字节搜索定位）。
+   - `tenc` v0 payload：`[versionflags4][reserved1][reserved1][isProtected1=01][perSampleIVSize1=08][KID16]`（注意 isProtected 是 payload 偏移6即 type 位置+10，不是+5——之前误读会以为不是加密）；`senc`：`[versionflags4][sample_count4]` 后每样本 **8 字节 IV**（`flags & 2` 子样本格式不支持，当前流 flags=0）。共两轨：视频 3529 样本/音频 2536 样本（第1集）。
+   - 从 `stsz` 取 sizes、`stsc`（first_chunk/samples_per_chunk 游程）与 `stco` 算每样本 mdat 文件偏移；校验样本数、边界。
+   - 每样本用 `AES/CTR/NoPadding`，key=16B contentKey，IV=8B senc IV 后补8字节0，解 `len=sizes[i]` 字节写回副本。
+   - 解密后改元数据：所有 `tenc` 的 isProtected=0、IVSize=0；把 stsd 样本入口 `encv`→`frma` 里的原始格式（本剧为 `hvc1`）、`enca`→`mp4a`。否则 ExoPlayer 仍会当加密轨/需 DRM。
+   - 输出普通明文 MP4 写 `.part` 后原子改名。
+5. `playEpisode` 对加密变体设置本地 `Uri.fromFile(file)`，MediaItem MIME `video/mp4`；`DefaultMediaSourceFactory(DefaultDataSource.Factory(this,httpFactory))`——**必须用 DefaultDataSource 包一层**，一开始只传 DefaultHttpDataSource.Factory 会把 `file://` 当 HTTP 失败（0.1.22 错误）。明文兜底变体 contentKey=null 仍用远程 URL。
+6. 日志会打：`CENC 下载加密源 …B`、`CENC 轨解密完成 samples=… ivSize=8`、`CENC 还原 sample entry encv -> hvc1`、`开始播放 vid=… quality=1080p codec=hevc 1080x1920 source=App v5 CENC→本地明文…`。
+
+算法验证（开发机）：
+- Node 原型与 Kotlin `Mp4CencDecryptor.decryptMp4`（JVM 反射调用，`tv\build\TestKotlinCenc.java`）对 `tv\build\sample-encrypted.mp4`（openhongguo 0.4.2 返回的 360p 加密流）解密：ffprobe 识别 `hevc Main 360x640 nb_frames=3529` + `aac 2536`，时长117.63s，`ffmpeg -frames:v 5 -f null -` exit 0。密文/明文同长度 3,553,022B。
+- 电视实测第30集：`v5 片源[…] 1080x1920 bitrate=774509 key=783a3d23…0194 kid=6b14d7af…ebeb` → `CENC 下载加密源 15353159B` → 两轨解密 → 开始播放1080p HEVC→ 无 ExoPlayer error，`OMX.MS.HEVC.Decoder` 执行输出 NativeWindow。缓存文件 `cache/decrypted/v5-7716029210988399640.mp4` 15,353,159B。
+- 电视实测第1集：缓存 `v5-7716029213534325784.mp4` 11,437,521B，1080p HEVC，正常播放。
+
+### 5. 画面比例（0.1.21 起，0.1.24 修正居中）
+- `PlayerActivity.root` 下加 `AspectRatioFrameLayout`（media3-ui）：`resizeMode=RESIZE_MODE_FIT`、黑底，`surfaceView` 与 `danmakuView` 均放入该容器（弹幕只覆盖视频区域），状态文字仍在 root。
+- `Player.Listener.onVideoSizeChanged(videoSize)`：`ratio = width * pixelWidthHeightRatio / height`，`aspectFrame.setAspectRatio(ratio)`；日志 `视频尺寸 1080x1920 pixelRatio=1.0 -> aspect=0.5625 (FIT 居中不拉伸)`。
+- 0.1.23 截图发现视频贴左（AspectRatioFrameLayout 测出宽约607，root FrameLayout 默认把窄子放左上）；0.1.24 给 aspectFrame 的 `FrameLayout.LayoutParams(..., gravity=Gravity.CENTER)`，最终1080×1920居中，左右各约656px黑边；横屏/超宽会按宽适配上下留黑边。截图 `tv\build\tv-0.1.24-play-ep1-centered.png`、`tv-0.1.24-play-ep30.png`。
+- 说明：这是竖屏短剧（1080×1920 9:16），16:9 电视上留左右黑边是正确的“适配”，不再拉成宽屏。
+
+## 三、版本轨迹（本轮）
+
+| 版本 | code | 结果 |
+|---|---|---|
+| 0.1.20 | 21 | 上轮最终：公开明文预览兜底可行但只能前几集；等比未修 |
+| 0.1.21 | 22 | 核对 GitHub v0.4.2；改回 App v5 全量流并试 Media3 ClearKey DRM：TV 找得到 clearkey plugin，但 Mp4Extractor 报 Invalid NAL length（整样本加密），失败 |
+| 0.1.22 | 23 | 写 Mp4CencDecryptor 下载+解密成功（日志两轨 samples 3529/2536，缓存明文 11.4MB），ExoPlayer 用 Http 工厂打不开 file:// 报错 |
+| 0.1.23 | 24 | 改 DefaultDataSource 后本地明文正常播放：1080×1920 HEVC 硬件解码；但画面贴左未居中（截图看出） |
+| 0.1.24 | 25 | aspectFrame gravity=CENTER，居中留双边黑边；最终版，第1集+第30集真实出画 |
+
+dist 中保留各中间诊断包（0.1.4–0.1.24），是否清理另行确认。
 
 ## 四、发布服务
 
-当前后台 pid 2504，`tv\build\publish.pid`；日志 `tv\build\publish.out.log / publish.err.log`。脚本启动时快照 APK+清单，**重打后必须重启服务**。
+当前后台 pid 21728，`tv\build\publish.pid`；日志 `publish.out.log / publish.err.log`。`publish.ps1` 以 `app\build.gradle.kts` 为唯一版本源，启动时快照 APK+sha256 清单，重打后必须重启。
 
 ```powershell
 cd E:\code\红果短剧\tv
 $old = Get-Content .\build\publish.pid -ErrorAction SilentlyContinue
 if ($old) { Stop-Process -Id $old -Force -ErrorAction SilentlyContinue }
 & 'C:\Users\Administrator\.gradle\wrapper\dists\gradle-9.5.0-bin\bvnork1r7n8i6kp5cnkibsc9q\gradle-9.5.0\bin\gradle.bat' :app:assembleDebug
-Copy-Item .\app\build\outputs\apk\debug\app-debug.apk ..\dist\hongguotv-<版本>-debug.apk -Force
-powershell -ExecutionPolicy Bypass -File tools\publish.ps1 -Notes "更新说明"
+Copy-Item .\app\build\outputs\apk\debug\app-debug.apk ..\dist\hongguotv-<版本号>-debug.apk -Force
+powershell -ExecutionPolicy Bypass -File tools\publish.ps1 -Notes "不含空格的说明"
 ```
 
-注意：从 pwsh 用 `Start-Process -ArgumentList` 传带空格的 `-Notes` 会被拆成位置参数报 `Port` 绑定错误，自动化请用不含空格的说明；交互终端直接 `-Notes "带 空格"` 没问题。每次发版必须同时递增 versionCode + versionName 并重打。停止发布服务后等约1秒再启动。
+自动化 Start-Process 注意：`-ArgumentList` 里的 `-Notes` 值带空格会被拆成位置参数，导致 `Port` 绑定报错；用不含空格的说明或自己加引号。停止旧服务等1秒。
 
-## 五、验证材料
+## 五、验证材料（tv\build）
 
-- 焦点：`tv\build\tv-0.1.16-home-initial-focus.png`（0.1.20 同一焦点代码，`tv-0.1.20-home-final-focus.png` 按下右键后首卡红框放大）；uiautomator focused bounds 移动记录见对话，`tv-0.1.14-focus-after-right.png`。
-- 播放成功：`tv\build\tv-0.1.20-playing.png`（实际剧集画面+字幕）；`tv\build\logcat-0.1.20-playing.txt`（`取流命中公开明文源`、`OMX.MS.AVC.Decoder ... Executing`、`To NativeWindow 1`）。
-- 0.1.20 最终首页：`tv\build\tv-0.1.20-home-final.png`。
-- 取流新协议调试：`tv\build\sdk-playback-wire.json`（openhongguo 成功请求）、`playback-response-kotlin-anon-install.json`（Kotlin 新签名成功响应）、`sample-encrypted.mp4`（抓到的 CENC 样本）、`node-v5-components.json / kotlin-components.txt` 等。
-- 源码参考：`tv\build\openhongguo-src\openhongguo-main\internal\protocol\sign\`（Go 现行 v5 签名器/测试向量）；这些都是 build 下临时物，已忽略。
+- `tv-0.1.24-play-ep1-centered.png` — 第1集1080p HEVC，竖屏居中左右黑边，清晰无拉伸。
+- `tv-0.1.24-play-ep30.png` — **第30集**（非预览）真实画面，居中，视频尺寸1080×1920。
+- `tv-0.1.24-ep1.txt` / `logcat-0.1.24-ep30.txt` — CENC 解密/开始播放/视频尺寸/解码器日志。
+- `sample-encrypted.mp4`、`sample-kotlin-decrypted.mp4`、`sample-decrypted-clean.mp4`、`TestKotlinCenc.java`、`inspect-mp4-boxes.mjs`、`test-cenc-decrypt.mjs` — 算法验证。
+- `tv-0.1.16-home-initial-focus.png`/`tv-0.1.20-final-focus` — 焦点高亮；`tv-0.1.20-home-final.png` 首页。
+- `openhongguo-src\openhongguo-main\` — GitHub 最新 main 源码（v0.4.2）对照；`media3-extractor-src` — Media3 源码，用于定位 Invalid NAL。
+- 电视缓存：`cache/decrypted/v5-7716029213534325784.mp4` 11437521B（ep1）、`v5-7716029210988399640.mp4` 15353159B（ep30）。
 
-## 六、剩余问题 / 下一步
+## 六、还能优化/注意事项
 
-1. **保护集（公开明文源不可用）的 CENC 解密**：目前 `CencDecryptDataSource` 不可用。两条路：① 用 Media3 `DefaultDrmSessionManager` + ClearKey `MediaDrm`（CLEARKEY UUID）让 ExoPlayer 原生做 CENC 样本级解密（需要 kid/key 或 license callback）；② 手动按 MP4 `tenc/senc/saiz/saio` 样本表对 mdat 样本做 AES-CTR 解密（工作量较大）。至少 0.1.20 对能取到公开 CDN 的集可播放；自动连播下一集如拿不到公开源会回 v5 加密失败。
-2. **当前身份可能再次被风控**：`resolveVariant` 只会因 v5 空响应换新身份一次，但 0.1.20 公开源优先后 v5 结果不再决定播放；若某天公开源也空/失效需回归 v5 时该机制仍有效。若遇播放失败，先 `logcat -s HgTV:V` 看 `取流命中公开明文源` 是否出现。
-3. `Playback.fetchBatch`/`prefetchNeighborhood` 仍会在后台发 v5（得到加密变体）但播放不采用；可精简以减流量，不影响功能。
-4. 其他：云同步上报/弹幕完整回放未系统验证；纯遥控器在搜索输入法/登录页的焦点体验仍可打磨；旧 dist 诊断包可择机清理；Gradle `:app:testDebugUnitTest` 的 ClassNotFound 环境问题未修（JVM 手动自检和 Go 向量对照均通过）。
-5. 本次调试中曾临时清空电视的 `identity` 让 app 重新注册（备份 `tv\build\prefs-before-rotate.xml`），`account_cookie` 全程保留、未卸载应用。最终电视显示「已登录」。
+1. **解密耗时/内存**：1080p 第一集下载约1秒 + 解密约0.7秒（LAN）；`decryptMp4` 在内存里同时存加密/明文副本，最大约30MB，TCL 电视当前正常。极长/高码率集若 OOM 可降720p或改流式。
+2. **缓存占用**：`cache/decrypted` 每集明文10–15MB，不自动清理；长期可选“仅保留最近N集”。缓存 key 仅 vid，若上游换密钥/换清晰度需手动清该 cache 目录。
+3. **CENC 兼容性**：绝对路径只处理非分片（moov + senc/stco/stsc/stsz/stsz）且 flags=0、IV 8/16、单 key，不支持 co64/subsample（flags&2）。当前红果 v5 流实测符合。若以后上游改格式，先看 `CENC 下载/解密失败` 日志再用 ffprobe 查样本。
+4. **公开源兜底**：仍保留 `SeriesApi.fetchFallbackPlayInfo`，只有 v5 两次取流都失败才用，可能仅预览。正常全量走 v5。v5 首身份若被风控会返回200空，自动 rotate 新身份重试（登录cookie不动）。
+5. **Media3 ClearKey 不可用于此整样本流**，不要再把原始加密流直接交 ExoPlayer DRM。
+6. 焦点/搜索/详情等上轮遗留见前文思路；本文件已覆盖关键现状。`CencDecryptDataSource.kt` 与 `Playback` 里部分调试日志仍保留但不再被播放使用（CencDecryptDataSource 可以日后删）。
 
-## 七、常用命令
+## 七、关键代码位置
 
-```powershell
-$adb = 'C:\Users\Administrator\AppData\Local\Android\Sdk\platform-tools\adb.exe'; $d='192.168.1.79:5555'
-& $adb -s $d shell "dumpsys package com.zhongshen.hongguotv | grep -E 'versionCode|versionName|lastUpdateTime'"
-& $adb -s $d shell "am start -W -S --activity-clear-task -n com.zhongshen.hongguotv/.MainActivity"     # 冷启首页
-& $adb -s $d shell "am start -W -S --activity-clear-task -n com.zhongshen.hongguotv/.MainActivity --es query '闪婚'"  # 深链搜索
-& $adb -s $d shell input keyevent 22   # RIGHT；21 LEFT；20 DOWN；19 UP；23 OK
-& $adb -s $d shell input touchscreen tap 150 350   # 搜索结果第一张
-& $adb -s $d shell input touchscreen tap 505 304   # 详情播放按钮
-& $adb -s $d logcat -c; & $adb -s $d logcat -d -v time -s HgTV:V
-& $adb -s $d logcat -d -v time | Select-String 'ExoPlayer|OMX\.|Playback error'
-& $adb -s $d exec-out screencap -p > shot.png
-```
-
-## 八、关键代码位置
-
-- `ui\PosterCard.kt` + `res\drawable\card_bg.xml` + `card_focus_ring.xml` + `colors.xml` — 焦点样式/放大。
-- `MainActivity.kt` — 按钮可聚焦；首卡初始焦点（`initialFocusDone`，先于历史行）；更新提示可见性。
-- `DetailActivity.kt` / `SearchActivity.kt` — 播放按钮/选集/搜索按钮可聚焦，结果卡默认焦点。
-- `core\SignV5.kt` — 当前 Go SDK 版 v5 签名（新 medusa/field13/AES 修复/新 endpoint/UA/x-ss-stub）。
-- `net\Playback.kt` — v5 请求带 Cookie；解析日志；`Regex.containsMatchIn` URL 判断；换身份由 Player 调。
-- `ui\PlayerActivity.kt` — 主线程 UI；`resolveVariant` 公开明文源优先→预取→v5+换身份重试；`activeVid/activeContentKey` @Volatile 快照；data source 不再访问 player。
-- `ui\player\CencDecryptDataSource.kt` — 旧整段 CTR 实现，**当前保护集不可用**，待替换。
-- `net\SeriesApi.kt` — 搜索/详情/全量分集/公开 fallback API。
-- `core\PureSign.kt` — v3 六头签名（feed/search）。
+- `net\Mp4CencDecryptor.kt` — 本轮核心：下载加密MP4 → 解析 stbl/tenc/senc → JCE AES-CTR 逐样本解密 → 还原 hvc1/mp4a + tenc 清零 → cache/decrypted 明文。
+- `ui\PlayerActivity.kt` — `buildPlayer` DefaultDataSource(HTTP)+DefaultMediaSourceFactory；`playEpisode` 对 encrypted variant 调解密并 `Uri.fromFile`；`AspectRatioFrameLayout FIT + gravity center`；`onVideoSizeChanged` 设比例；`resolveVariant` App v5 优先+身份轮换+公开兜底。
+- `net\Playback.kt` — Variant 新增 `keyId`；parseModel 输出 contentKey hex + kid；`SignV5.buildPlaybackV5` 已换当前 endpoint/协议；v5响应/片源日志。
+- `core\SignV5.kt` — openhongguo v0.4.2 同款 signer：零 flags 真机 medusa、field13 variant5/12、AES V5 三处修复、新 UA/x-ss-stub。
+- `net\SeriesApi.kt` — fallback-play-info 仅最后兜底。
+- root `package.json/package-lock.json` — openhongguo 升到 ^0.4.2（node_modules 0.4.2）。
+- `tools\publish.ps1` — 发布服务。

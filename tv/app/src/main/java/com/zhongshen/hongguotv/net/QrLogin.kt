@@ -15,6 +15,9 @@ data class QrSession(val loginId: String, val image: String, val expiresInSec: I
 /** 轮询结果。 */
 data class QrPollResult(val status: QrStatus, val cookie: String = "")
 
+/** 已登录账号的基础身份（仅用于资料读取，不用作会话有效性的唯一依据）。 */
+data class WebAccount(val userId: String, val name: String, val avatar: String)
+
 /** 极简 cookie jar：只管写回与拼接（对齐 account.js CookieJar）。 */
 class CookieJar(seed: String = "") {
     private val map = LinkedHashMap<String, String>()
@@ -192,30 +195,47 @@ object QrLogin {
         }
     }
 
-    /** 用 Cookie 调账号信息接口，确认会话有效。 */
-    suspend fun verifySession(cookie: String): Boolean = withContext(Dispatchers.IO) {
-        if (cookie.isEmpty()) return@withContext false
+    /** 读取已登录网页账号的基础资料，同时供扫码登录校验与首页 UID/昵称兜底使用。 */
+    suspend fun fetchWebAccount(cookie: String): WebAccount? = withContext(Dispatchers.IO) {
+        if (cookie.isEmpty()) return@withContext null
         try {
             val conn = java.net.URL("$WEB_BASE/passport/account/info/v2/").openConnection() as java.net.HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.connectTimeout = 12000
-            conn.readTimeout = 12000
-            conn.instanceFollowRedirects = true
-            conn.setRequestProperty("User-Agent", WEB_UA)
-            conn.setRequestProperty("Referer", "$WEB_BASE/")
-            conn.setRequestProperty("Accept", "application/json, text/javascript")
-            conn.setRequestProperty("Cookie", cookie)
-            val stream = conn.inputStream
-            val text = stream.readBytes().let { String(Bytes.gunzipOrRaw(it), Charsets.UTF_8) }
-            conn.disconnect()
-            if (text.isBlank()) return@withContext false
-            val data = dataOf(JSONObject(text))
-            data.optString("user_id_str", "").isNotEmpty() || data.optLong("user_id", 0) > 0 ||
-                data.optString("nickname", "").isNotEmpty() || data.optString("screen_name", "").isNotEmpty()
+            try {
+                conn.requestMethod = "GET"
+                conn.connectTimeout = 12000
+                conn.readTimeout = 12000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", WEB_UA)
+                conn.setRequestProperty("Referer", "$WEB_BASE/")
+                conn.setRequestProperty("Accept", "application/json, text/javascript")
+                conn.setRequestProperty("Cookie", cookie)
+                if (conn.responseCode !in 200..299) return@withContext null
+                val stream = conn.inputStream
+                val text = stream.readBytes().let { String(Bytes.gunzipOrRaw(it), Charsets.UTF_8) }
+                if (text.isBlank()) return@withContext null
+                val data = dataOf(JSONObject(text))
+                val uid = data.optString("user_id_str", "").trim().ifEmpty {
+                    data.opt("user_id")?.toString()?.takeIf { regexUid.matches(it) }.orEmpty()
+                }
+                val rawName = listOf("nickname", "screen_name", "user_name", "name").firstNotNullOfOrNull { key ->
+                    data.optString(key, "").trim().takeIf { it.isNotEmpty() }
+                }.orEmpty().filter { !it.isISOControl() }.take(128)
+                val rawAvatar = listOf("avatar_url", "avatar_thumb", "avatar_medium", "avatar_larger", "avatar", "user_avatar")
+                    .firstNotNullOfOrNull { key -> data.optString(key, "").trim().takeIf { it.startsWith("https://") && it.length <= 4096 } }
+                    .orEmpty()
+                if (uid.isNotEmpty() || rawName.isNotEmpty()) WebAccount(uid, rawName, rawAvatar) else null
+            } finally {
+                conn.disconnect()
+            }
         } catch (_: Exception) {
-            false
+            null
         }
     }
+
+    private val regexUid = Regex("^[0-9]{6,30}$")
+
+    /** 用 Cookie 调账号信息接口，确认会话有效。 */
+    suspend fun verifySession(cookie: String): Boolean = fetchWebAccount(cookie) != null
 
     /** 轮询扫码状态。 */
     suspend fun pollQrLogin(loginId: String): QrPollResult = withContext(Dispatchers.IO) {

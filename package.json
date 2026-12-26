@@ -22,7 +22,7 @@
     "dist": "npm run build && electron-builder --win nsis --x64"
   },
   "dependencies": {
-    "openhongguo": "^0.4.1"
+    "openhongguo": "^0.4.2"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",
@@ -63,9 +63,3 @@
     ]
   }
 }
-
-
-
-
-
-

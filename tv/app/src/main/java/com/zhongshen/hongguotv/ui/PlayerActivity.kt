@@ -1,42 +1,51 @@
 package com.zhongshen.hongguotv.ui
 
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
-import android.graphics.Color
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
-import androidx.media3.exoplayer.drm.ExoMediaDrm
-import androidx.media3.exoplayer.drm.FrameworkMediaDrm
-import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.zhongshen.hongguotv.App
 import com.zhongshen.hongguotv.AppState
 import com.zhongshen.hongguotv.R
-import com.zhongshen.hongguotv.core.Bytes
 import com.zhongshen.hongguotv.net.CloudHistory
 import com.zhongshen.hongguotv.net.Danmaku
 import com.zhongshen.hongguotv.net.Episode
+import com.zhongshen.hongguotv.net.Mp4CencDecryptor
 import com.zhongshen.hongguotv.net.Playback
 import com.zhongshen.hongguotv.net.SeriesApi
 import com.zhongshen.hongguotv.net.SeriesDetail
 import com.zhongshen.hongguotv.net.Variant
 import kotlinx.coroutines.launch
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -52,6 +61,23 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var surfaceView: SurfaceView
     private lateinit var danmakuView: DanmakuView
     private lateinit var statusText: TextView
+    private lateinit var loadingOverlay: LinearLayout
+    private lateinit var loadingText: TextView
+    private lateinit var controlsOverlay: LinearLayout
+    private lateinit var danmakuToggle: TextView
+    private lateinit var danmakuSizeButton: TextView
+    private lateinit var seekBar: SeekBar
+    private lateinit var currentTimeView: TextView
+    private lateinit var durationTimeView: TextView
+    private var controlsVisible = false
+    // 控制条可见时当次返回键的 DOWN 会把控制条收起；同时吞掉紧随其后的 UP/重复事件，避免系统把同一次返回误当成退出播放。
+    private var swallowedBackKeyCode = -1
+    private var lastUserSeekAt = 0L
+    private var loadingForVid = ""
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val clearTransientStatus = Runnable {
+        if (statusText.text.startsWith("正在加载，") || statusText.text.startsWith("已经是")) statusText.visibility = View.GONE
+    }
 
     private var player: ExoPlayer? = null
     private var episodeIndex = 0
@@ -62,14 +88,6 @@ class PlayerActivity : AppCompatActivity() {
     /** 当前已交给 ExoPlayer 的 vid。数据源的 open() 在播放器加载线程调用，不能再读 player.currentMediaItem（会触发 wrong thread）。 */
     @Volatile
     private var activeVid = ""
-    /** 与 activeVid 同一时刻确定的内容密钥；明文公开源为 null。DRM 回调/加载线程只读这份快照。 */
-    @Volatile
-    private var activeContentKey: ByteArray? = null
-    /** 同一变体的 CENC KID（16 字节）。 */
-    @Volatile
-    private var activeKeyId: ByteArray? = null
-
-    /** vid -> 片源变体（预取结果缓存，切集时直接取）。 */
     private val prefetch = ConcurrentHashMap<String, List<Variant>>()
     /** 已上报进度的集（避免重复上报）。 */
     private val reportedEpisodes = mutableSetOf<Int>()
@@ -86,10 +104,17 @@ class PlayerActivity : AppCompatActivity() {
         seriesId = intent.getStringExtra(EXTRA_SERIES_ID) ?: ""
         episodeIndex = intent.getIntExtra(EXTRA_EPISODE_INDEX, 0)
         pendingStartPositionMs = intent.getLongExtra(EXTRA_START_POSITION_MS, 0L)
+        // 与参考工程 D:\code\安卓\安卓tv\MainActivity.kt 相同：播放页常亮，播放中不再被 TV 系统屏保打断
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.hg_bg)) }
         surfaceView = SurfaceView(this)
-        danmakuView = DanmakuView(this)
+        danmakuView = DanmakuView(this).apply {
+            setDanmakuEnabled(App.store.settings.danmaku)
+            setTextScale(danmakuScaleFor(App.store.settings.danmakuSize))
+        }
+        buildLoadingOverlay()
+        buildControlsOverlay()
         statusText = TextView(this).apply {
             setTextColor(getColor(R.color.hg_text))
             textSize = 18f
@@ -101,10 +126,21 @@ class PlayerActivity : AppCompatActivity() {
             resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
             setBackgroundColor(Color.BLACK)
         }
-        root.addView(aspectFrame, FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
-        aspectFrame.addView(surfaceView, FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
-        aspectFrame.addView(danmakuView, FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(statusText, FrameLayout.LayoutParams(android.view.ViewGroup.LayoutParams.WRAP_CONTENT, android.view.ViewGroup.LayoutParams.WRAP_CONTENT))
+        // gravity=CENTER 关键：竖屏视频 FIT 后 aspectFrame 宽约 607，父 FrameLayout 默认会把窄子 View 靠左放
+        root.addView(
+            aspectFrame,
+            FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.Gravity.CENTER,
+            ),
+        )
+        aspectFrame.addView(surfaceView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // 弹幕必须放 root 层并排在 aspectFrame(SurfaceView) 之后：和 SurfaceView 同父同层时 SurfaceView 的独立 Surface 会盖住它
+        root.addView(danmakuView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(loadingOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        root.addView(controlsOverlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(statusText, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContentView(root)
 
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
@@ -119,7 +155,405 @@ class PlayerActivity : AppCompatActivity() {
         })
 
         buildPlayer()
+        danmakuView.timeProvider = { player?.currentPosition ?: 0L }
         loadDetailAndPlay()
+    }
+
+    private fun dp(value: Int): Int = (resources.displayMetrics.density * value).toInt()
+
+    /** 屏幕中央的加载动效：未预加载的集从取流/解密到首帧 READY 期间显示。 */
+    private fun buildLoadingOverlay() {
+        val spinner = ProgressBar(this, null, android.R.attr.progressBarStyleLarge).apply {
+            isIndeterminate = true
+            indeterminateTintList = ColorStateList.valueOf(getColor(R.color.hg_accent))
+        }
+        loadingText = TextView(this).apply {
+            setTextColor(getColor(R.color.hg_text))
+            textSize = 24f
+            gravity = Gravity.CENTER
+            text = "正在加载…"
+        }
+        loadingOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(72), dp(48), dp(72), dp(48))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(28).toFloat()
+                setColor(0xE612151C.toInt())
+            }
+            visibility = View.GONE
+            isFocusable = false
+            isClickable = false
+        }
+        loadingOverlay.addView(spinner, LinearLayout.LayoutParams(dp(88), dp(88)))
+        loadingOverlay.addView(loadingText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(20) })
+    }
+
+    /** 底部控制层：进度条 + 其上方弹幕开关。中键呼出，6 秒无操作/返回键收起。 */
+    private fun buildControlsOverlay() {
+        danmakuToggle = TextView(this).apply {
+            id = View.generateViewId()
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(30), dp(12), dp(30), dp(12))
+            isFocusable = true
+            isFocusableInTouchMode = false
+            setOnFocusChangeListener { _, _ -> updateDanmakuToggleStyle() }
+        }
+        // 弹幕开关右侧：字号档位（小/中/大），OK 循环切换并持久化
+        danmakuSizeButton = TextView(this).apply {
+            id = View.generateViewId()
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(30), dp(12), dp(30), dp(12))
+            isFocusable = true
+            isFocusableInTouchMode = false
+            setOnFocusChangeListener { _, _ -> updateDanmakuSizeStyle() }
+        }
+        val toggleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+            isFocusable = false
+        }
+        toggleRow.addView(danmakuToggle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        toggleRow.addView(danmakuSizeButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(16) })
+
+        currentTimeView = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 24f
+            typeface = Typeface.MONOSPACE
+            text = "00:00"
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        durationTimeView = TextView(this).apply {
+            setTextColor(Color.parseColor("#C9CED8"))
+            textSize = 24f
+            typeface = Typeface.MONOSPACE
+            text = "00:00"
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        seekBar = SeekBar(this).apply {
+            id = View.generateViewId()
+            isFocusable = true
+            isFocusableInTouchMode = false
+            max = 1000
+            progressTintList = ColorStateList.valueOf(getColor(R.color.hg_accent))
+            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#596170"))
+            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnFocusChangeListener { _, hasFocus -> updateSeekBarStyle(hasFocus) }
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    lastUserSeekAt = SystemClock.uptimeMillis()
+                    val dur = player?.duration ?: 0L
+                    if (dur > 0) {
+                        val target = (dur * progress / 1000L).coerceIn(0L, dur)
+                        player?.seekTo(target)
+                        currentTimeView.text = formatTime(target)
+                    }
+                    scheduleHideControls()
+                }
+
+                override fun onStartTrackingTouch(bar: SeekBar?) {
+                    lastUserSeekAt = SystemClock.uptimeMillis()
+                }
+
+                override fun onStopTrackingTouch(bar: SeekBar?) {
+                    lastUserSeekAt = 0L
+                    scheduleHideControls()
+                }
+            })
+        }
+        danmakuToggle.nextFocusRightId = danmakuSizeButton.id
+        danmakuSizeButton.nextFocusLeftId = danmakuToggle.id
+        danmakuToggle.nextFocusDownId = seekBar.id
+        danmakuSizeButton.nextFocusDownId = seekBar.id
+        seekBar.nextFocusUpId = danmakuToggle.id
+
+        val progressRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isFocusable = false
+        }
+        progressRow.addView(currentTimeView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        progressRow.addView(seekBar, LinearLayout.LayoutParams(0, dp(72), 1f).apply {
+            marginStart = dp(20)
+            marginEnd = dp(20)
+        })
+        progressRow.addView(durationTimeView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        controlsOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(72), dp(32), dp(72), dp(42))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x00000000, 0xA6000000.toInt(), 0xEE0A0C11.toInt()),
+            )
+            visibility = View.GONE
+            isFocusable = false
+            isClickable = false
+        }
+        controlsOverlay.addView(toggleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(10) })
+        controlsOverlay.addView(progressRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        updateDanmakuToggleStyle()
+        updateDanmakuSizeStyle()
+    }
+
+    private fun normalizedDanmakuSize(value: Int): Int = when {
+        value <= 19 -> 18
+        value <= 23 -> 22
+        else -> 26
+    }
+
+    private fun danmakuScaleFor(value: Int): Float = when (normalizedDanmakuSize(value)) {
+        18 -> 0.82f
+        26 -> 1.24f
+        else -> 1.0f
+    }
+
+    private fun danmakuSizeLabel(value: Int): String = when (normalizedDanmakuSize(value)) {
+        18 -> "小"
+        26 -> "大"
+        else -> "中"
+    }
+
+    /** 字号按钮：低调深色胶囊，只做轻微高亮；位置在弹幕开关右侧。 */
+    private fun updateDanmakuSizeStyle() {
+        if (!::danmakuSizeButton.isInitialized) return
+        val label = danmakuSizeLabel(App.store.settings.danmakuSize)
+        val focused = danmakuSizeButton.isFocused
+        danmakuSizeButton.text = "字号  $label"
+        danmakuSizeButton.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(26).toFloat()
+            setColor(if (focused) 0xF03A4252.toInt() else 0xCC232936.toInt())
+            setStroke(dp(if (focused) 3 else 2), if (focused) getColor(R.color.hg_accent) else Color.parseColor("#667080"))
+        }
+        danmakuSizeButton.setTextColor(if (focused) Color.WHITE else Color.parseColor("#E2E6ED"))
+    }
+
+    private fun cycleDanmakuSize() {
+        val cur = normalizedDanmakuSize(App.store.settings.danmakuSize)
+        val next = when (cur) {
+            18 -> 22
+            22 -> 26
+            else -> 18
+        }
+        App.store.settings = App.store.settings.copy(danmakuSize = next)
+        danmakuView.setTextScale(danmakuScaleFor(next))
+        updateDanmakuSizeStyle()
+        android.util.Log.i("HgTV", "弹幕字号 -> ${danmakuSizeLabel(next)} (${next}) scale=${danmakuScaleFor(next)}")
+    }
+
+    private fun updateDanmakuToggleStyle() {
+        if (!::danmakuToggle.isInitialized) return
+        val on = danmakuView.isDanmakuEnabled()
+        val focused = danmakuToggle.isFocused
+        danmakuToggle.text = if (on) "弹幕  开" else "弹幕  关"
+        danmakuToggle.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(26).toFloat()
+            setColor(if (on) getColor(R.color.hg_accent) else 0xE62A303C.toInt())
+            when {
+                focused && on -> setStroke(dp(3), Color.WHITE)
+                focused -> setStroke(dp(3), getColor(R.color.hg_accent))
+                !on -> setStroke(dp(2), Color.parseColor("#77808F"))
+            }
+        }
+        danmakuToggle.setTextColor(if (on) Color.WHITE else Color.parseColor("#D7DBE3"))
+    }
+
+    /**
+     * 进度条获焦只“稍微提亮”：不画外框、不改背景形状，只把进度红/底轨/滑块调亮一档（参考其他 TV 播放器做法）。
+     */
+    private fun updateSeekBarStyle(hasFocus: Boolean) {
+        if (!::seekBar.isInitialized) return
+        seekBar.background = null
+        if (hasFocus) {
+            seekBar.progressTintList = ColorStateList.valueOf(Color.parseColor("#FF7386"))
+            seekBar.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#8E98A8"))
+            seekBar.thumbTintList = ColorStateList.valueOf(Color.parseColor("#FFFFFFFF"))
+            seekBar.alpha = 1f
+        } else {
+            seekBar.progressTintList = ColorStateList.valueOf(getColor(R.color.hg_accent))
+            seekBar.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#596170"))
+            seekBar.thumbTintList = ColorStateList.valueOf(Color.parseColor("#F2F3F5"))
+            seekBar.alpha = 0.88f
+        }
+    }
+
+    private fun showTransientStatus(message: String) {
+        statusText.text = message
+        statusText.visibility = View.VISIBLE
+        uiHandler.removeCallbacks(clearTransientStatus)
+        uiHandler.postDelayed(clearTransientStatus, 1800L)
+    }
+
+    /** 遥控上/下键在身边直接切集：上=上一集，下=下一集。预加载命中则瞬时切换，未命中沿用中央加载动效。 */
+    private fun switchEpisodeByKey(delta: Int) {
+        if (loadingOverlay.visibility == View.VISIBLE) {
+            showTransientStatus("正在加载，请稍候…")
+            return
+        }
+        val episodes = detail?.episodes ?: return
+        val target = episodeIndex + delta
+        if (target !in episodes.indices) {
+            showTransientStatus(if (delta < 0) "已经是第一集了" else "已经是最后一集了")
+            return
+        }
+        reportProgressNow()
+        android.util.Log.i(
+            "HgTV",
+            "遥控${if (delta < 0) "上" else "下"}键切集：第${episodeIndex + 1}集 -> 第${target + 1}集 vid=${episodes[target].vid} 预加载缓存=${Mp4CencDecryptor.cachedFile(applicationContext, episodes[target].vid) != null}",
+        )
+        playEpisode(target, 0L)
+    }
+
+    private fun toggleDanmaku() {
+        val next = !danmakuView.isDanmakuEnabled()
+        App.store.settings = App.store.settings.copy(danmaku = next)
+        danmakuView.setDanmakuEnabled(next)
+        updateDanmakuToggleStyle()
+        android.util.Log.i("HgTV", "弹幕开关 -> ${if (next) "开" else "关"}")
+    }
+
+    private fun showControls() {
+        if (player == null || loadingOverlay.visibility == View.VISIBLE) return
+        controlsVisible = true
+        controlsOverlay.visibility = View.VISIBLE
+        updateDanmakuToggleStyle()
+        updateDanmakuSizeStyle()
+        updateControlsProgress()
+        seekBar.requestFocus()
+        uiHandler.removeCallbacks(progressTicker)
+        uiHandler.post(progressTicker)
+        scheduleHideControls()
+        android.util.Log.i("HgTV", "遥控中键：显示播放控制条 + 弹幕开关")
+    }
+
+    private fun hideControls() {
+        if (!controlsVisible) return
+        controlsVisible = false
+        controlsOverlay.visibility = View.GONE
+        uiHandler.removeCallbacks(hideControlsRunnable)
+        uiHandler.removeCallbacks(progressTicker)
+        seekBar.clearFocus()
+        danmakuToggle.clearFocus()
+        danmakuSizeButton.clearFocus()
+        updateSeekBarStyle(false)
+        updateDanmakuToggleStyle()
+        updateDanmakuSizeStyle()
+    }
+
+    private fun scheduleHideControls() {
+        uiHandler.removeCallbacks(hideControlsRunnable)
+        uiHandler.postDelayed(hideControlsRunnable, 6000L)
+    }
+
+    private val hideControlsRunnable = Runnable { if (controlsVisible) hideControls() }
+
+    private val progressTicker = object : Runnable {
+        override fun run() {
+            if (!controlsVisible) return
+            if (SystemClock.uptimeMillis() - lastUserSeekAt > 550L) updateControlsProgress()
+            uiHandler.postDelayed(this, 250L)
+        }
+    }
+
+    private fun updateControlsProgress() {
+        val p = player ?: return
+        val dur = p.duration
+        if (dur <= 0L || dur == C.TIME_UNSET) return
+        val pos = p.currentPosition.coerceIn(0L, dur)
+        durationTimeView.text = formatTime(dur)
+        currentTimeView.text = formatTime(pos)
+        seekBar.progress = (pos * 1000L / dur).toInt().coerceIn(0, 1000)
+    }
+
+    private fun formatTime(ms: Long): String {
+        val totalSec = (ms / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0) String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+        else String.format(java.util.Locale.US, "%02d:%02d", m, s)
+    }
+
+    private fun showLoading(text: String, vid: String) {
+        loadingText.text = text
+        loadingForVid = vid
+        loadingOverlay.visibility = View.VISIBLE
+        loadingOverlay.bringToFront()
+    }
+
+    private fun hideLoading(vid: String? = null) {
+        if (vid != null && loadingForVid.isNotEmpty() && loadingForVid != vid) return
+        loadingOverlay.visibility = View.GONE
+        loadingForVid = ""
+    }
+
+    private fun showError(message: String) {
+        hideLoading()
+        statusText.text = message
+        statusText.visibility = View.VISIBLE
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val code = event.keyCode
+        // 回看被收起控制条消耗的那次返回键：连同 UP/长按重复事件一起消费，不能漏给 Activity 触发退出。
+        if (swallowedBackKeyCode != -1) {
+            if (code == swallowedBackKeyCode) {
+                if (event.action == KeyEvent.ACTION_UP) swallowedBackKeyCode = -1
+                return true
+            }
+            swallowedBackKeyCode = -1
+        }
+        // 控制条显示时，返回键只收起控制条，不退出播放
+        if (controlsVisible && (code == KeyEvent.KEYCODE_BACK || code == KeyEvent.KEYCODE_ESCAPE)) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                hideControls()
+                swallowedBackKeyCode = code
+            }
+            return true
+        }
+        // 正常观看（控制条未展开）时：上键=上一集，下键=下一集；控制条展开时上下键留给焦点在开关/字号与进度条间移动
+        if (!controlsVisible && (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            if (event.action == KeyEvent.ACTION_UP) return true
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount > 0) return true
+                switchEpisodeByKey(if (code == KeyEvent.KEYCODE_DPAD_UP) -1 else 1)
+                return true
+            }
+        }
+        val confirm = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER ||
+            code == KeyEvent.KEYCODE_NUMPAD_ENTER || code == KeyEvent.KEYCODE_BUTTON_A
+        if (confirm) {
+            if (event.action == KeyEvent.ACTION_UP) return true
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                if (event.repeatCount > 0) return true
+                if (!controlsVisible) {
+                    showControls()
+                    return true
+                }
+                when {
+                    danmakuToggle.isFocused -> toggleDanmaku()
+                    danmakuSizeButton.isFocused -> cycleDanmakuSize()
+                    seekBar.isFocused -> {
+                        val p = player
+                        if (p?.isPlaying == true) p.pause() else p?.play()
+                    }
+                    else -> seekBar.requestFocus()
+                }
+                scheduleHideControls()
+                return true
+            }
+        }
+        if (controlsVisible && event.action == KeyEvent.ACTION_DOWN) scheduleHideControls()
+        return super.dispatchKeyEvent(event)
     }
 
     private fun buildPlayer() {
@@ -128,32 +562,11 @@ class PlayerActivity : AppCompatActivity() {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(20_000)
             .setAllowCrossProtocolRedirects(true)
-
-        // App v5 的 bytevc1 流是标准 CENC(cenc-aes-ctr) MP4。给 ExoPlayer 接 Media3 的 ClearKey DRM：
-        // 样本级解密由播放器/MediaCodec 完成（TV 固件自带 libdrmclearkeyplugin.so），数据源只送原始加密字节。
-        val drmCallback = object : MediaDrmCallback {
-            override fun executeProvisionRequest(uuid: UUID, request: ExoMediaDrm.ProvisionRequest): ByteArray {
-                throw UnsupportedOperationException("ClearKey 不需要 provision")
-            }
-
-            override fun executeKeyRequest(uuid: UUID, request: ExoMediaDrm.KeyRequest): ByteArray {
-                val key = activeContentKey ?: throw IllegalStateException("ClearKey 请求时没有内容密钥")
-                val kid = activeKeyId ?: throw IllegalStateException("ClearKey 请求时没有 KID")
-                val flags = android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                val keyB64 = android.util.Base64.encodeToString(key, flags)
-                val kidB64 = android.util.Base64.encodeToString(kid, flags)
-                // W3C ClearKey license（base64url）；Android 8+ 的 ClearKey 插件直接吃这个格式
-                val license = """{"keys":[{"kty":"oct","kid":"$kidB64","k":"$keyB64"}],"type":"temporary"}"""
-                android.util.Log.i("HgTV", "ClearKey license 生成 uuid=$uuid kid=$kidB64 keyBytes=${key.size} keyHex=${Bytes.toHex(key)}")
-                return license.toByteArray(Charsets.UTF_8)
-            }
-        }
-        val drmSessionManager = DefaultDrmSessionManager.Builder()
-            .setUuidAndExoMediaDrmProvider(C.CLEARKEY_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
-            .setMultiSession(true)
-            .build(drmCallback)
-        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory)
-            .setDrmSessionManagerProvider { drmSessionManager }
+        // App v5 的整样本 CENC 加密流由 Mp4CencDecryptor 先解成普通明文 MP4 再交给播放器；
+        // 这里只负责播放普通 MP4（远程明文公开源或本地解密文件），不再让 Media3 尝试 DRM。
+        // DefaultDataSource 同时支持 http(s) 与本地 file://（解密后的缓存 MP4）；直接用 Http 工厂会把 file 当 HTTP 打开失败
+        val dataSourceFactory = DefaultDataSource.Factory(this, httpFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
         player = ExoPlayer.Builder(this)
             .setMediaSourceFactory(mediaSourceFactory)
@@ -166,20 +579,15 @@ class PlayerActivity : AppCompatActivity() {
             }
     }
 
-    /** 把 32 位 hex 解成字节；失败返回 null。 */
-    private fun hexToBytesOrNull(hex: String): ByteArray? = try {
-        if (hex.length % 2 != 0) null else ByteArray(hex.length / 2) { hex.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
-    } catch (_: Exception) {
-        null
-    }
-
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
+            if (state == Player.STATE_READY) hideLoading(activeVid)
             if (state == Player.STATE_ENDED) onEpisodeEnded()
             updateDanmakuPlaybackState()
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) hideLoading(activeVid)
             updateDanmakuPlaybackState()
         }
 
@@ -192,14 +600,13 @@ class PlayerActivity : AppCompatActivity() {
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            statusText.text = "播放出错：${error.errorCodeName}，按返回键重试"
-            statusText.visibility = android.view.View.VISIBLE
+            showError("播放出错：${error.errorCodeName}，按返回键重试")
         }
     }
 
     private fun loadDetailAndPlay() {
-        statusText.text = "加载中…"
-        statusText.visibility = android.view.View.VISIBLE
+        statusText.visibility = View.GONE
+        showLoading("正在加载剧集…", "detail")
         // 主线程启动：SeriesApi / AppState 内部切 IO，ExoPlayer 与视图必须在主线程操作
         lifecycleScope.launch {
             try {
@@ -208,80 +615,143 @@ class PlayerActivity : AppCompatActivity() {
                 val detail = SeriesApi.fetchSeriesDetail(id, identity)
                 this@PlayerActivity.detail = detail
                 if (episodeIndex !in detail.episodes.indices) episodeIndex = 0
-                // 批量预取：当前集 + 邻居集（无感切集的关键）
-                prefetchNeighborhood(episodeIndex)
                 playEpisode(episodeIndex, pendingStartPositionMs)
-                statusText.visibility = android.view.View.GONE
-                // 后台预拉弹幕
-                preloadDanmaku(detail, episodeIndex)
             } catch (e: Exception) {
                 android.util.Log.e("HgTV", "播放加载失败", e)
-                statusText.text = "加载失败：${e.message ?: e.javaClass.simpleName}"
+                showError("加载失败：${e.message ?: e.javaClass.simpleName}")
             }
         }
     }
 
-    /** 预取当前集与前后各一集的片源（进详情页/切集时调用）。 */
+    /**
+     * 后台预取当前/前后集元数据，并把「下一集」下载+解密成明文 MP4 缓存。
+     * 当前集播放结束后 auto-next 直接命中缓存零等待；未命中时 playEpisode 中央转圈。
+     */
     private fun prefetchNeighborhood(index: Int) {
-        val episodes = detail?.episodes ?: return
+        val detail = detail ?: return
+        val episodes = detail.episodes
         val neighbors = listOf(index - 1, index, index + 1).filter { it in episodes.indices }
         val vids = neighbors.map { episodes[it].vid }.filter { it.isNotEmpty() }
-        if (vids.isEmpty()) return
+        val nextIndex = index + 1
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            if (vids.isNotEmpty()) {
+                try {
+                    val result = Playback.fetchBatch(vids, AppState.identity())
+                    prefetch.putAll(result)
+                    android.util.Log.i("HgTV", "邻居片源预取完成 request=$vids got=${result.keys}")
+                } catch (e: Exception) {
+                    android.util.Log.w("HgTV", "邻居片源预取首轮失败：${e.message}")
+                }
+                // 进播放页时若当前集直接命中明文缓存，没有走 resolveVariant 的换身份；这里为预取补一次轮换
+                val missing = vids.filter { prefetch[it] == null }
+                if (missing.isNotEmpty()) {
+                    try {
+                        val result2 = Playback.fetchBatch(missing, AppState.rotateIdentity())
+                        prefetch.putAll(result2)
+                        android.util.Log.i("HgTV", "邻居片源预取换身份重试 got=${result2.keys}")
+                    } catch (e: Exception) {
+                        android.util.Log.w("HgTV", "邻居片源预取重试失败：${e.message}")
+                    }
+                }
+            }
+            if (nextIndex !in episodes.indices) return@launch
             try {
-                val identity = AppState.identity()
-                val result = Playback.fetchBatch(vids, identity)
-                prefetch.putAll(result)
-            } catch (_: Exception) {
-                // 预取失败不阻塞播放，播放时会即时取流
+                val nextEp = episodes[nextIndex]
+                if (Mp4CencDecryptor.cachedFile(applicationContext, nextEp.vid) != null) {
+                    android.util.Log.i("HgTV", "下一集预加载：已在明文缓存 ep=${nextIndex + 1} vid=${nextEp.vid}")
+                    return@launch
+                }
+                val variants = prefetch[nextEp.vid] ?: return@launch
+                val nextVariant = Playback.pickVariant(variants) ?: return@launch
+                if (!nextVariant.encrypted) return@launch
+                android.util.Log.i("HgTV", "下一集预加载开始 ep=${nextIndex + 1} vid=${nextEp.vid} ${nextVariant.quality} ${nextVariant.width}x${nextVariant.height}")
+                val t0 = SystemClock.elapsedRealtime()
+                val file = Mp4CencDecryptor.prepare(applicationContext, nextVariant, nextEp.vid, USER_AGENT)
+                android.util.Log.i("HgTV", "下一集预加载${if (file != null) "完成" else "失败"} ep=${nextIndex + 1} vid=${nextEp.vid} size=${file?.length() ?: 0} 耗时=${SystemClock.elapsedRealtime() - t0}ms")
+            } catch (e: Exception) {
+                android.util.Log.w("HgTV", "下一集预加载异常：${e.javaClass.simpleName}: ${e.message}")
             }
         }
+    }
+
+    /** 统一设置本地明文/远程明文 MediaItem；本地解密文件用 file://，由 DefaultDataSource 读取。 */
+    private fun setMediaAndPrepare(p: ExoPlayer, vid: String, uri: android.net.Uri, startPositionMs: Long, estimateDurationMs: Long = 300_000L) {
+        val item = MediaItem.Builder()
+            .setMediaId(vid)
+            .setUri(uri)
+            .setMimeType(MimeTypes.APPLICATION_MP4)
+            .build()
+        p.setMediaItem(item)
+        p.prepare()
+        if (startPositionMs > 0 && startPositionMs < estimateDurationMs) p.seekTo(startPositionMs)
     }
 
     private fun playEpisode(index: Int, startPositionMs: Long) {
-        val episodes = detail?.episodes ?: return
+        val detail = detail ?: return
+        val episodes = detail.episodes
         if (index !in episodes.indices) return
         episodeIndex = index
-        val episode = episodes[index]
-        // 取流是阻塞网络调用，放到 IO；拿到结果后回到主线程操作 ExoPlayer / 弹幕视图
+        val ep = episodes[index]
+        val preloaded = Mp4CencDecryptor.cachedFile(applicationContext, ep.vid)
+        if (preloaded != null) hideLoading() else showLoading("正在加载第${index + 1}集…", ep.vid)
+
         lifecycleScope.launch {
-            val variant = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { resolveVariant(episode.vid) }
-            if (variant == null) {
-                statusText.text = "第${index + 1}集片源获取失败"
-                statusText.visibility = android.view.View.VISIBLE
+            // 1) 后台已预加载出明文缓存：直接起播，不等网络、不显示加载动效（无感切下一集）
+            if (preloaded != null) {
+                val p = player ?: return@launch
+                activeVid = ep.vid
+                statusText.visibility = View.GONE
+                danmakuView.setData(emptyList())
+                danmakuLoadedVid = ""
+                android.util.Log.i("HgTV", "开始播放 vid=${ep.vid} ep=${index + 1} source=预加载明文缓存命中 ${preloaded.name} ${preloaded.length()}B")
+                setMediaAndPrepare(p, ep.vid, android.net.Uri.fromFile(preloaded), startPositionMs)
+                preloadDanmaku(detail, index)
+                prefetchNeighborhood(index)
                 return@launch
             }
-            val p = player ?: return@launch
-            activeVid = episode.vid
-            activeContentKey = variant.contentKey?.let { hexToBytesOrNull(it) }
-            activeKeyId = variant.keyId?.let { hexToBytesOrNull(it) }
-            android.util.Log.i("HgTV", "开始播放 vid=${episode.vid} quality=${variant.quality} codec=${variant.codec} ${variant.width}x${variant.height} encrypted=${variant.encrypted} hasKey=${activeContentKey != null} kid=${variant.keyId}")
-            val item = MediaItem.Builder()
-                .setMediaId(episode.vid)
-                .setUri(variant.url)
-                .setMimeType(MimeTypes.APPLICATION_MP4)
-                .build()
-            p.setMediaItem(item)
-            p.prepare()
-            if (startPositionMs > 0 && startPositionMs < variant.estimateDurationMs()) {
-                p.seekTo(startPositionMs)
+            // 2) 没命中预加载：中央转圈，直到 resolve -> CENC 解密 -> ExoPlayer READY 才隐藏
+            try {
+                val variant = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { resolveVariant(ep.vid) }
+                if (variant == null) {
+                    showError("第${index + 1}集片源获取失败")
+                    return@launch
+                }
+                // 兜底远程明文/加密变体：若解密前的等待期间后台恰好完成同一集，prepare 会同步等锁后直接命中缓存
+                val localFile = if (variant.encrypted) {
+                    val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        Mp4CencDecryptor.prepare(applicationContext, variant, ep.vid, USER_AGENT)
+                    }
+                    if (file == null) {
+                        showError("第${index + 1}集片源解密失败")
+                        return@launch
+                    }
+                    file
+                } else null
+                val p = player ?: return@launch
+                activeVid = ep.vid
+                statusText.visibility = View.GONE
+                danmakuView.setData(emptyList())
+                danmakuLoadedVid = ""
+                android.util.Log.i(
+                    "HgTV",
+                    "开始播放 vid=${ep.vid} ep=${index + 1} quality=${variant.quality} codec=${variant.codec} ${variant.width}x${variant.height} " +
+                        "source=${if (localFile != null) "App v5 CENC→本地明文 ${localFile.name} ${localFile.length()}B（未预加载）" else "远程明文 ${variant.url.take(80)}"}",
+                )
+                val itemUri = if (localFile != null) android.net.Uri.fromFile(localFile) else android.net.Uri.parse(variant.url)
+                setMediaAndPrepare(p, ep.vid, itemUri, startPositionMs, variant.estimateDurationMs())
+                preloadDanmaku(detail, index)
+                prefetchNeighborhood(index)
+            } catch (e: Exception) {
+                android.util.Log.e("HgTV", "第${index + 1}集播放准备异常", e)
+                showError("第${index + 1}集加载失败：${e.message ?: e.javaClass.simpleName}")
             }
-            danmakuView.reset()
-            danmakuLoadedVid = ""
-            // 预取邻居集（为无感切集做准备）
-            prefetchNeighborhood(index)
         }
     }
 
     /**
-     * 取某集片源：优先预取缓存，没有就即时取流。
-     * 取流是匿名设备身份放行的；旧身份被上游风控后会返回 HTTP 200 空 body（不是网络错误），
-     * 此时自动换一个新身份重试一次（登录 Cookie 与身份无关，保留），仍失败才退官网公开兜底。
-     */
-    /**
      * 取某集片源：走最新 App v5 路线（openhongguo v0.4.2 同款签名），全量集数、多清晰度（最高 1080p HEVC/CENC）。
-     * 取流是匿名设备身份放行的；旧身份被风控会返回 HTTP 200 空 body，此时自动换新身份重试一次（登录 Cookie 保留）。
-     * 只有 v5 两次都拿不到片源时才退回官网公开明文预览源（仅部分集可用）。
+     * 取流是匿名设备身份放行的；旧身份被风控会返回 HTTP 200 空 body（不是网络错误），
+     * 此时自动换一个新身份重试一次（登录 Cookie 与身份无关，保留），仍失败才退官网公开兜底。
      */
     private suspend fun resolveVariant(vid: String): Variant? {
         prefetch[vid]?.let { cached -> return Playback.pickVariant(cached) }
@@ -326,13 +796,9 @@ class PlayerActivity : AppCompatActivity() {
         if (!App.store.settings.autoNext) return
         val nextIndex = episodeIndex + 1
         if (nextIndex >= episodes.size) return
-        lifecycleScope.launch {
-            // 下一集片源已预取则直接切换，否则现取（IO）；playEpisode 自己会回主线程切播放器
-            val variant = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { resolveVariant(episodes[nextIndex].vid) }
-            if (variant == null) return@launch
-            playEpisode(nextIndex, 0L)
-            preloadDanmaku(detail!!, nextIndex)
-        }
+        android.util.Log.i("HgTV", "本集播放结束，自动切下一集 ep=${nextIndex + 1}，明文缓存=${Mp4CencDecryptor.cachedFile(applicationContext, episodes[nextIndex].vid) != null}")
+        // playEpisode 自己判断下一集预加载缓存并切换；未预加载会显示中央加载动效
+        playEpisode(nextIndex, 0L)
     }
 
     private fun updateDanmakuPlaybackState() {
@@ -347,10 +813,24 @@ class PlayerActivity : AppCompatActivity() {
         // Danmaku.fetch 内部切 IO；setData 需要回到主线程
         lifecycleScope.launch {
             try {
-                val result = Danmaku.fetch(detail.seriesId, episode.vid, null, null)
-                if (result.items.isNotEmpty()) danmakuView.setData(result.items)
-            } catch (_: Exception) {
-                // 弹幕失败不影响播放
+                val stored = App.store.identity
+                val result = Danmaku.fetch(detail.seriesId, episode.vid, stored?.deviceId, stored?.iid)
+                android.util.Log.i(
+                    "HgTV",
+                    "弹幕加载 vid=${episode.vid} ok=${result.ok} total=${result.total} truncated=${result.truncated} partial=${result.partial} error=${result.error} " +
+                        "first=${result.items.take(3).joinToString { "${"%.2f".format(it.time)}s:${it.text.take(12)}/${it.mode}" }}",
+                )
+                // 切集后旧请求才回来：不能把上一集的弹幕盖到新一集上
+                if (activeVid != episode.vid || episodeIndex != index) {
+                    android.util.Log.i("HgTV", "弹幕加载结果已过期跳过 vid=${episode.vid} active=$activeVid")
+                    return@launch
+                }
+                danmakuLoadedVid = episode.vid
+                danmakuView.setData(if (result.items.isNotEmpty()) result.items else emptyList())
+                danmakuView.setDanmakuEnabled(App.store.settings.danmaku)
+                if (result.items.isNotEmpty()) updateDanmakuPlaybackState()
+            } catch (e: Exception) {
+                android.util.Log.w("HgTV", "弹幕加载异常 vid=${episode.vid}：${e.javaClass.simpleName}: ${e.message}")
             }
         }
     }
@@ -395,6 +875,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         reportProgressNow()
+        uiHandler.removeCallbacksAndMessages(null)
         player?.release()
         player = null
         super.onDestroy()

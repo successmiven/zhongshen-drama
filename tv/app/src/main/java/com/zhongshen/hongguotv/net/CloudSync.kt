@@ -57,8 +57,8 @@ object CloudSync {
             "${java.net.URLEncoder.encode(k, "UTF-8")}=${java.net.URLEncoder.encode(v, "UTF-8")}"
         }
 
-    /** 签名并执行一次云接口调用，返回 data 节点。 */
-    suspend fun call(
+    /** 签名并执行一次云接口调用，返回完整响应（供需要兼容多种 data 包装的接口使用）。 */
+    suspend fun callRaw(
         path: String,
         method: String,
         identity: Identity,
@@ -89,8 +89,18 @@ object CloudSync {
         val payload = response.json()
         val code = payload.optInt("code", payload.optInt("Code", 0))
         if (code != 0) throw IllegalStateException("云端接口拒绝（$code ${payload.optString("message", "")}）".trim())
-        payload.optJSONObject("data") ?: JSONObject()
+        payload
     }
+
+    /** 常见接口的 data 节点；无 data 时返回空对象，保留原有调用方行为。 */
+    suspend fun call(
+        path: String,
+        method: String,
+        identity: Identity,
+        cookie: String,
+        extraParams: Map<String, String> = emptyMap(),
+        body: JSONObject? = null,
+    ): JSONObject = callRaw(path, method, identity, cookie, extraParams, body).optJSONObject("data") ?: JSONObject()
 
     /** 拉取云端观看记录（分页拉全）。 */
     suspend fun pullHistory(identity: Identity, cookie: String): List<CloudHistory> {

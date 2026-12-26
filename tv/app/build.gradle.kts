@@ -11,8 +11,8 @@ android {
         applicationId = "com.zhongshen.hongguotv"
         minSdk = 24
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.1.21"
+        versionCode = 40
+        versionName = "0.1.39"
     }
 
     buildTypes {
@@ -49,3 +49,9 @@ dependencies {
     implementation("org.json:json:20250517")
     testImplementation("junit:junit:4.13.2")
 }
+
+
+
+
+
+

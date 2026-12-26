@@ -2,6 +2,7 @@ package com.zhongshen.hongguotv.ui
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +18,7 @@ import coil.load
 import com.zhongshen.hongguotv.App
 import com.zhongshen.hongguotv.AppState
 import com.zhongshen.hongguotv.R
+import com.zhongshen.hongguotv.net.ContentCache
 import com.zhongshen.hongguotv.net.Episode
 import com.zhongshen.hongguotv.net.SeriesApi
 import com.zhongshen.hongguotv.net.SeriesDetail
@@ -124,18 +126,42 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun loadDetail() {
-        statusText.text = "加载详情…"
-        // 主线程启动，SeriesApi / AppState 内部自行切 IO；详情返回后在本线程 bind 视图
+        val t0 = SystemClock.elapsedRealtime()
+        // 0) 同步读详情+全量分集缓存：命中直接 bind（图片命中 Coil 磁盘缓存），不再等接口/网页
+        val cached = ContentCache.loadDetail(applicationContext, seriesId)
+        if (cached != null) {
+            val ageMs = System.currentTimeMillis() - cached.savedAt
+            detail = cached.detail
+            bind(cached.detail)
+            statusText.visibility = View.GONE
+            android.util.Log.i("HgTV", "详情命中磁盘缓存 seriesId=$seriesId 「${cached.detail.title}」全${cached.detail.episodes.size}集 ageMs=$ageMs 首屏=${SystemClock.elapsedRealtime() - t0}ms")
+            if (ageMs in 0..ContentCache.DETAIL_TTL_MS) return
+            android.util.Log.i("HgTV", "详情缓存过期（>6小时），保留旧内容并后台刷新 seriesId=$seriesId")
+        } else {
+            statusText.text = "加载详情…"
+            statusText.visibility = View.VISIBLE
+        }
+        // 未命中或过期：网络请求；成功后写缓存并更新界面（与旧缓存完全相同则无需重绑）
         lifecycleScope.launch {
+            val t1 = SystemClock.elapsedRealtime()
             try {
                 val identity = AppState.identity()
                 val detail = SeriesApi.fetchSeriesDetail(seriesId, identity)
+                ContentCache.saveDetail(applicationContext, detail)
+                android.util.Log.i("HgTV", "详情网络加载完成 seriesId=$seriesId 全${detail.episodes.size}集 耗时=${SystemClock.elapsedRealtime() - t1}ms")
+                val changed = this@DetailActivity.detail != detail
                 this@DetailActivity.detail = detail
-                bind(detail)
+                if (cached == null || changed) bind(detail)
                 statusText.visibility = View.GONE
             } catch (e: Exception) {
                 android.util.Log.e("HgTV", "详情加载失败", e)
-                statusText.text = "详情加载失败：${e.message ?: e.javaClass.simpleName}"
+                if (cached != null) {
+                    statusText.visibility = View.GONE
+                    android.util.Log.w("HgTV", "详情刷新失败，继续显示已有缓存 seriesId=$seriesId")
+                } else {
+                    statusText.visibility = View.VISIBLE
+                    statusText.text = "详情加载失败：${e.message ?: e.javaClass.simpleName}"
+                }
             }
         }
     }

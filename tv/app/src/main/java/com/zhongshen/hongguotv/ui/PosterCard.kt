@@ -34,6 +34,8 @@ class PosterCard @JvmOverloads constructor(
         setTextColor(Color.WHITE)
         textSize = 12f
         setPadding(10, 4, 10, 4)
+        minWidth = dp(40)
+        gravity = Gravity.CENTER
         setBackgroundColor(Color.parseColor("#CCFF2E4D"))
         visibility = GONE
     }
@@ -43,7 +45,8 @@ class PosterCard @JvmOverloads constructor(
         foreground = context.getDrawable(R.drawable.card_focus_ring)
         // 遥控器方向键能停到卡片上，并在获焦时放大 + 抬高 + 红色描边（之前只设置了 onClick，无法聚焦）
         isFocusable = true
-        isFocusableInTouchMode = false
+        // 电视也可能因触摸/系统安装器残留在 touch mode；首屏 cards 必须可由代码 requestFocus 点亮默认焦点。
+        isFocusableInTouchMode = true
         clipToPadding = false
         layoutParams = LayoutParams(dp(160), dp(240))
         setOnFocusChangeListener { _, hasFocus ->
@@ -60,7 +63,8 @@ class PosterCard @JvmOverloads constructor(
         addView(titleView, LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply {
             gravity = Gravity.BOTTOM
         })
-        addView(badgeView, LayoutParams(dp(56), dp(22)).apply {
+        // 角标随文字自适应宽度，完整显示「看到第31集 / 已赞3集 / 112分钟」，不再截成「看到第」。
+        addView(badgeView, LayoutParams(LayoutParams.WRAP_CONTENT, dp(24)).apply {
             gravity = Gravity.TOP or Gravity.END
             rightMargin = dp(6)
             topMargin = dp(6)
