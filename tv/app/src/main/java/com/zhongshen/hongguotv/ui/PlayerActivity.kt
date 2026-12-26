@@ -2,6 +2,8 @@ package com.zhongshen.hongguotv.ui
 
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.media.AudioManager
+import android.media.MediaPlayer as NativeMediaPlayer
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -37,7 +39,10 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import com.zhongshen.hongguotv.App
 import com.zhongshen.hongguotv.AppState
 import com.zhongshen.hongguotv.R
+import com.zhongshen.hongguotv.hgColor
 import com.zhongshen.hongguotv.net.CloudHistory
+import com.zhongshen.hongguotv.tintIndeterminate
+import com.zhongshen.hongguotv.tintSeekBar
 import com.zhongshen.hongguotv.net.Danmaku
 import com.zhongshen.hongguotv.net.Episode
 import com.zhongshen.hongguotv.net.Mp4CencDecryptor
@@ -80,6 +85,13 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private var player: ExoPlayer? = null
+    /**
+     * Android 4.4 的 Media3/MediaCodec 只能看见 OMX 的 AVC 组件，拿不到 Amlogic 固件里的 HEVC 硬解。
+     * API19 改用系统 MediaPlayer（走厂商 amplayer 管线）播放同一个本地明文 MP4；API21+ 仍用上面的 ExoPlayer。
+     */
+    private var legacyPlayer: NativeMediaPlayer? = null
+    private var legacyPrepared = false
+    private var legacyPausedInBackground = false
     private var episodeIndex = 0
     private var detail: SeriesDetail? = null
     private var seriesId = ""
@@ -107,7 +119,7 @@ class PlayerActivity : AppCompatActivity() {
         // 与参考工程 D:\code\安卓\安卓tv\MainActivity.kt 相同：播放页常亮，播放中不再被 TV 系统屏保打断
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        root = FrameLayout(this).apply { setBackgroundColor(getColor(R.color.hg_bg)) }
+        root = FrameLayout(this).apply { setBackgroundColor(hgColor(R.color.hg_bg)) }
         surfaceView = SurfaceView(this)
         danmakuView = DanmakuView(this).apply {
             setDanmakuEnabled(App.store.settings.danmaku)
@@ -116,7 +128,7 @@ class PlayerActivity : AppCompatActivity() {
         buildLoadingOverlay()
         buildControlsOverlay()
         statusText = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 18f
             setPadding(48, 48, 48, 48)
             visibility = android.view.View.GONE
@@ -145,17 +157,31 @@ class PlayerActivity : AppCompatActivity() {
 
         surfaceView.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(holder: SurfaceHolder) {
-                player?.setVideoSurfaceView(surfaceView)
+                if (useLegacyPlayer()) {
+                    try {
+                        legacyPlayer?.setDisplay(holder)
+                    } catch (e: Exception) {
+                        android.util.Log.w("HgTV", "旧机 MediaPlayer 绑定画面失败：${e.javaClass.simpleName}")
+                    }
+                } else {
+                    player?.setVideoSurfaceView(surfaceView)
+                }
             }
 
             override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) = Unit
             override fun surfaceDestroyed(holder: SurfaceHolder) {
-                player?.clearVideoSurface()
+                if (useLegacyPlayer()) {
+                    try {
+                        legacyPlayer?.setDisplay(null)
+                    } catch (_: Exception) {}
+                } else {
+                    player?.clearVideoSurface()
+                }
             }
         })
 
         buildPlayer()
-        danmakuView.timeProvider = { player?.currentPosition ?: 0L }
+        danmakuView.timeProvider = { playbackPositionMs() }
         loadDetailAndPlay()
     }
 
@@ -165,10 +191,10 @@ class PlayerActivity : AppCompatActivity() {
     private fun buildLoadingOverlay() {
         val spinner = ProgressBar(this, null, android.R.attr.progressBarStyleLarge).apply {
             isIndeterminate = true
-            indeterminateTintList = ColorStateList.valueOf(getColor(R.color.hg_accent))
+            tintIndeterminate(this, hgColor(R.color.hg_accent))
         }
         loadingText = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 24f
             gravity = Gravity.CENTER
             text = "正在加载…"
@@ -240,19 +266,17 @@ class PlayerActivity : AppCompatActivity() {
             isFocusable = true
             isFocusableInTouchMode = false
             max = 1000
-            progressTintList = ColorStateList.valueOf(getColor(R.color.hg_accent))
-            progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#596170"))
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
+            tintSeekBar(this, hgColor(R.color.hg_accent), Color.parseColor("#596170"), Color.WHITE, 1f)
             setPadding(dp(8), 0, dp(8), 0)
             setOnFocusChangeListener { _, hasFocus -> updateSeekBarStyle(hasFocus) }
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
                     if (!fromUser) return
                     lastUserSeekAt = SystemClock.uptimeMillis()
-                    val dur = player?.duration ?: 0L
+                    val dur = playbackDurationMs()
                     if (dur > 0) {
                         val target = (dur * progress / 1000L).coerceIn(0L, dur)
-                        player?.seekTo(target)
+                        playbackSeekTo(target)
                         currentTimeView.text = formatTime(target)
                     }
                     scheduleHideControls()
@@ -331,7 +355,7 @@ class PlayerActivity : AppCompatActivity() {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(26).toFloat()
             setColor(if (focused) 0xF03A4252.toInt() else 0xCC232936.toInt())
-            setStroke(dp(if (focused) 3 else 2), if (focused) getColor(R.color.hg_accent) else Color.parseColor("#667080"))
+            setStroke(dp(if (focused) 3 else 2), if (focused) hgColor(R.color.hg_accent) else Color.parseColor("#667080"))
         }
         danmakuSizeButton.setTextColor(if (focused) Color.WHITE else Color.parseColor("#E2E6ED"))
     }
@@ -357,10 +381,10 @@ class PlayerActivity : AppCompatActivity() {
         danmakuToggle.background = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dp(26).toFloat()
-            setColor(if (on) getColor(R.color.hg_accent) else 0xE62A303C.toInt())
+            setColor(if (on) hgColor(R.color.hg_accent) else 0xE62A303C.toInt())
             when {
                 focused && on -> setStroke(dp(3), Color.WHITE)
-                focused -> setStroke(dp(3), getColor(R.color.hg_accent))
+                focused -> setStroke(dp(3), hgColor(R.color.hg_accent))
                 !on -> setStroke(dp(2), Color.parseColor("#77808F"))
             }
         }
@@ -374,15 +398,10 @@ class PlayerActivity : AppCompatActivity() {
         if (!::seekBar.isInitialized) return
         seekBar.background = null
         if (hasFocus) {
-            seekBar.progressTintList = ColorStateList.valueOf(Color.parseColor("#FF7386"))
-            seekBar.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#8E98A8"))
-            seekBar.thumbTintList = ColorStateList.valueOf(Color.parseColor("#FFFFFFFF"))
-            seekBar.alpha = 1f
+            // API21+ 改 progress/track/thumb 三个 tint；API19 由兼容层给分层 Drawable 上色。
+            tintSeekBar(seekBar, Color.parseColor("#FF7386"), Color.parseColor("#8E98A8"), Color.parseColor("#FFFFFFFF"), 1f)
         } else {
-            seekBar.progressTintList = ColorStateList.valueOf(getColor(R.color.hg_accent))
-            seekBar.progressBackgroundTintList = ColorStateList.valueOf(Color.parseColor("#596170"))
-            seekBar.thumbTintList = ColorStateList.valueOf(Color.parseColor("#F2F3F5"))
-            seekBar.alpha = 0.88f
+            tintSeekBar(seekBar, hgColor(R.color.hg_accent), Color.parseColor("#596170"), Color.parseColor("#F2F3F5"), 0.88f)
         }
     }
 
@@ -422,7 +441,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun showControls() {
-        if (player == null || loadingOverlay.visibility == View.VISIBLE) return
+        if (!hasPlaybackEngine() || loadingOverlay.visibility == View.VISIBLE) return
         controlsVisible = true
         controlsOverlay.visibility = View.VISIBLE
         updateDanmakuToggleStyle()
@@ -465,10 +484,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateControlsProgress() {
-        val p = player ?: return
-        val dur = p.duration
+        val dur = playbackDurationMs()
         if (dur <= 0L || dur == C.TIME_UNSET) return
-        val pos = p.currentPosition.coerceIn(0L, dur)
+        val pos = playbackPositionMs().coerceIn(0L, dur)
         durationTimeView.text = formatTime(dur)
         currentTimeView.text = formatTime(pos)
         seekBar.progress = (pos * 1000L / dur).toInt().coerceIn(0, 1000)
@@ -542,10 +560,7 @@ class PlayerActivity : AppCompatActivity() {
                 when {
                     danmakuToggle.isFocused -> toggleDanmaku()
                     danmakuSizeButton.isFocused -> cycleDanmakuSize()
-                    seekBar.isFocused -> {
-                        val p = player
-                        if (p?.isPlaying == true) p.pause() else p?.play()
-                    }
+                    seekBar.isFocused -> playbackTogglePause()
                     else -> seekBar.requestFocus()
                 }
                 scheduleHideControls()
@@ -556,7 +571,159 @@ class PlayerActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun useLegacyPlayer(): Boolean = android.os.Build.VERSION.SDK_INT < 21
+
+    private fun hasPlaybackEngine(): Boolean =
+        if (useLegacyPlayer()) legacyPlayer != null && legacyPrepared else player != null
+
+    private fun playbackPositionMs(): Long =
+        if (useLegacyPlayer()) runCatching { legacyPlayer?.currentPosition?.toLong() ?: 0L }.getOrDefault(0L)
+        else player?.currentPosition ?: 0L
+
+    private fun playbackDurationMs(): Long =
+        if (useLegacyPlayer()) runCatching { legacyPlayer?.duration?.toLong() ?: 0L }.getOrDefault(0L)
+        else player?.duration ?: 0L
+
+    private fun playbackIsPlaying(): Boolean =
+        if (useLegacyPlayer()) runCatching { legacyPlayer?.isPlaying == true }.getOrDefault(false)
+        else player?.isPlaying == true
+
+    private fun playbackSeekTo(positionMs: Long) {
+        if (useLegacyPlayer()) {
+            runCatching { legacyPlayer?.seekTo(positionMs.coerceAtLeast(0L).toInt()) }
+        } else {
+            player?.seekTo(positionMs)
+        }
+    }
+
+    private fun playbackTogglePause() {
+        if (useLegacyPlayer()) {
+            val mp = legacyPlayer ?: return
+            try {
+                if (mp.isPlaying) {
+                    mp.pause()
+                    android.util.Log.i("HgTV", "旧机原生 MediaPlayer 已暂停 vid=$activeVid position=${playbackPositionMs()}ms")
+                } else {
+                    mp.start()
+                    android.util.Log.i("HgTV", "旧机原生 MediaPlayer 继续播放 vid=$activeVid position=${playbackPositionMs()}ms")
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("HgTV", "旧机 MediaPlayer 切换暂停失败：${e.javaClass.simpleName}")
+            }
+        } else {
+            val p = player ?: return
+            if (p.isPlaying) p.pause() else p.play()
+        }
+    }
+
+    /** 释放旧机系统播放器；切集时在创建新实例前调用，回调按实例身份过滤，不会误触发下一集完成。 */
+    private fun releaseLegacyPlayer() {
+        val mp = legacyPlayer
+        legacyPlayer = null
+        legacyPrepared = false
+        legacyPausedInBackground = false
+        if (mp == null) return
+        try { mp.setDisplay(null) } catch (_: Exception) {}
+        try { mp.setOnPreparedListener(null) } catch (_: Exception) {}
+        try { mp.setOnCompletionListener(null) } catch (_: Exception) {}
+        try { mp.setOnErrorListener(null) } catch (_: Exception) {}
+        try { mp.setOnVideoSizeChangedListener(null) } catch (_: Exception) {}
+        try { mp.setOnInfoListener(null) } catch (_: Exception) {}
+        try { mp.setOnSeekCompleteListener(null) } catch (_: Exception) {}
+        try { mp.reset() } catch (_: Exception) {}
+        try { mp.release() } catch (_: Exception) {}
+    }
+
+    private fun updateLegacyVideoSize(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        val ratio = width.toFloat() / height.toFloat()
+        aspectFrame.setAspectRatio(ratio)
+        android.util.Log.i("HgTV", "旧机原生播放器视频尺寸 ${width}x${height} -> aspect=$ratio (FIT 居中不拉伸)")
+    }
+
+    /**
+     * API19 的播放入口。输入仍是同一份已解密的本地明文 MP4；只替换解码后端，业务/弹幕/切集/进度上报共用。
+     * 系统 MediaPlayer 在 JmGO J6 上由 Amlogic amplayer 接管，能解 HEVC Main；ExoPlayer 的 OMX 路径看不到该组件。
+     */
+    private fun setLegacyMedia(vid: String, uri: android.net.Uri, startPositionMs: Long) {
+        releaseLegacyPlayer()
+        val mp = NativeMediaPlayer()
+        legacyPlayer = mp
+        try {
+            if (uri.scheme == null || uri.scheme == "file") {
+                mp.setDataSource(uri.path)
+            } else {
+                mp.setDataSource(applicationContext, uri)
+            }
+            mp.setAudioStreamType(AudioManager.STREAM_MUSIC)
+            val holder = surfaceView.holder
+            if (holder.surface != null && holder.surface.isValid) mp.setDisplay(holder)
+            mp.setOnPreparedListener { ready ->
+                if (legacyPlayer !== ready) return@setOnPreparedListener
+                legacyPrepared = true
+                val dur = runCatching { ready.duration.toLong() }.getOrDefault(0L)
+                if (startPositionMs > 0 && dur > 0 && startPositionMs < dur) {
+                    try { ready.seekTo(startPositionMs.toInt()) } catch (_: Exception) {}
+                }
+                updateLegacyVideoSize(ready.videoWidth, ready.videoHeight)
+                try {
+                    ready.start()
+                    hideLoading(vid)
+                    android.util.Log.i(
+                        "HgTV",
+                        "旧机原生 MediaPlayer 就绪并起播 vid=$vid duration=${dur}ms ${ready.videoWidth}x${ready.videoHeight} start=${startPositionMs}ms engine=amplayer",
+                    )
+                } catch (e: Exception) {
+                    showError("播放启动失败：${e.javaClass.simpleName}")
+                    android.util.Log.e("HgTV", "旧机 MediaPlayer start 异常 vid=$vid", e)
+                }
+            }
+            mp.setOnCompletionListener { done ->
+                if (legacyPlayer !== done) return@setOnCompletionListener
+                legacyPrepared = false
+                android.util.Log.i("HgTV", "旧机原生 MediaPlayer 播放完成 vid=$vid，进入自动下一集")
+                hideLoading()
+                onEpisodeEnded()
+            }
+            mp.setOnErrorListener { failed, what, extra ->
+                if (legacyPlayer !== failed) return@setOnErrorListener true
+                legacyPrepared = false
+                android.util.Log.e("HgTV", "旧机原生 MediaPlayer 错误 vid=$vid what=$what extra=$extra")
+                showError("播放出错（$what/$extra），按返回键重试")
+                true
+            }
+            mp.setOnVideoSizeChangedListener { sized, width, height ->
+                if (legacyPlayer !== sized) return@setOnVideoSizeChangedListener
+                updateLegacyVideoSize(width, height)
+            }
+            mp.setOnInfoListener { infoPlayer, what, extra ->
+                if (legacyPlayer !== infoPlayer) return@setOnInfoListener false
+                if (what == NativeMediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                    android.util.Log.i("HgTV", "旧机原生 MediaPlayer 首帧已渲染 vid=$vid what=$what")
+                    hideLoading(vid)
+                } else {
+                    android.util.Log.i("HgTV", "旧机原生 MediaPlayer onInfo vid=$vid what=$what extra=$extra")
+                }
+                false
+            }
+            mp.setOnSeekCompleteListener { sought ->
+                if (legacyPlayer !== sought) return@setOnSeekCompleteListener
+                android.util.Log.i("HgTV", "旧机原生 MediaPlayer 跳转完成 vid=$vid position=${playbackPositionMs()}ms")
+            }
+            mp.prepareAsync()
+            android.util.Log.i("HgTV", "旧机原生 MediaPlayer 开始准备 vid=$vid uri=${if (uri.scheme == null || uri.scheme == "file") "本地明文缓存" else "远程明文"} start=${startPositionMs}ms")
+        } catch (e: Exception) {
+            android.util.Log.e("HgTV", "旧机原生 MediaPlayer 初始化失败 vid=$vid ${e.javaClass.simpleName}", e)
+            releaseLegacyPlayer()
+            showError("第${episodeIndex + 1}集播放器初始化失败：${e.javaClass.simpleName}")
+        }
+    }
+
     private fun buildPlayer() {
+        if (useLegacyPlayer()) {
+            android.util.Log.i("HgTV", "Android 4.4 播放引擎：系统 MediaPlayer（厂商 amplayer HEVC），不走 ExoPlayer/OMX")
+            return
+        }
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(USER_AGENT)
             .setConnectTimeoutMs(15_000)
@@ -674,8 +841,13 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    /** 统一设置本地明文/远程明文 MediaItem；本地解密文件用 file://，由 DefaultDataSource 读取。 */
-    private fun setMediaAndPrepare(p: ExoPlayer, vid: String, uri: android.net.Uri, startPositionMs: Long, estimateDurationMs: Long = 300_000L) {
+    /** 统一设置本地明文/远程明文 MediaItem；本地解密文件用 file://，由 DefaultDataSource 读取。API19 交给系统 MediaPlayer。 */
+    private fun setMediaAndPrepare(p: ExoPlayer?, vid: String, uri: android.net.Uri, startPositionMs: Long, estimateDurationMs: Long = 300_000L) {
+        if (useLegacyPlayer()) {
+            setLegacyMedia(vid, uri, startPositionMs)
+            return
+        }
+        if (p == null) return
         val item = MediaItem.Builder()
             .setMediaId(vid)
             .setUri(uri)
@@ -698,13 +870,12 @@ class PlayerActivity : AppCompatActivity() {
         lifecycleScope.launch {
             // 1) 后台已预加载出明文缓存：直接起播，不等网络、不显示加载动效（无感切下一集）
             if (preloaded != null) {
-                val p = player ?: return@launch
                 activeVid = ep.vid
                 statusText.visibility = View.GONE
                 danmakuView.setData(emptyList())
                 danmakuLoadedVid = ""
                 android.util.Log.i("HgTV", "开始播放 vid=${ep.vid} ep=${index + 1} source=预加载明文缓存命中 ${preloaded.name} ${preloaded.length()}B")
-                setMediaAndPrepare(p, ep.vid, android.net.Uri.fromFile(preloaded), startPositionMs)
+                setMediaAndPrepare(player, ep.vid, android.net.Uri.fromFile(preloaded), startPositionMs)
                 preloadDanmaku(detail, index)
                 prefetchNeighborhood(index)
                 return@launch
@@ -727,7 +898,6 @@ class PlayerActivity : AppCompatActivity() {
                     }
                     file
                 } else null
-                val p = player ?: return@launch
                 activeVid = ep.vid
                 statusText.visibility = View.GONE
                 danmakuView.setData(emptyList())
@@ -738,7 +908,7 @@ class PlayerActivity : AppCompatActivity() {
                         "source=${if (localFile != null) "App v5 CENC→本地明文 ${localFile.name} ${localFile.length()}B（未预加载）" else "远程明文 ${variant.url.take(80)}"}",
                 )
                 val itemUri = if (localFile != null) android.net.Uri.fromFile(localFile) else android.net.Uri.parse(variant.url)
-                setMediaAndPrepare(p, ep.vid, itemUri, startPositionMs, variant.estimateDurationMs())
+                setMediaAndPrepare(player, ep.vid, itemUri, startPositionMs, variant.estimateDurationMs())
                 preloadDanmaku(detail, index)
                 prefetchNeighborhood(index)
             } catch (e: Exception) {
@@ -802,7 +972,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateDanmakuPlaybackState() {
-        danmakuView.updatePosition(player?.currentPosition ?: 0L, player?.isPlaying == true)
+        danmakuView.updatePosition(playbackPositionMs(), playbackIsPlaying())
     }
 
     private fun preloadDanmaku(detail: SeriesDetail, index: Int) {
@@ -837,12 +1007,14 @@ class PlayerActivity : AppCompatActivity() {
 
     /** 退出/切集时上报当前进度。 */
     private fun reportProgressNow() {
-        val p = player ?: return
+        if (useLegacyPlayer()) {
+            if (legacyPlayer == null) return
+        } else if (player == null) return
         val episodes = detail?.episodes ?: return
         if (episodeIndex !in episodes.indices) return
-        val position = p.currentPosition
+        val position = playbackPositionMs()
         if (position <= 0) return
-        val duration = p.duration.takeIf { it > 0 } ?: 0L
+        val duration = playbackDurationMs().takeIf { it > 0 } ?: 0L
         val episode = episodes[episodeIndex]
         val item = CloudHistory(
             bookId = seriesId,
@@ -865,17 +1037,33 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
-        player?.pause()
+        if (useLegacyPlayer()) {
+            val mp = legacyPlayer
+            if (mp != null && legacyPrepared) {
+                legacyPausedInBackground = playbackIsPlaying()
+                try { mp.pause() } catch (_: Exception) {}
+            }
+        } else {
+            player?.pause()
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        player?.play()
+        if (useLegacyPlayer()) {
+            if (legacyPausedInBackground && legacyPrepared) {
+                legacyPausedInBackground = false
+                try { legacyPlayer?.start() } catch (_: Exception) {}
+            }
+        } else {
+            player?.play()
+        }
     }
 
     override fun onDestroy() {
         reportProgressNow()
         uiHandler.removeCallbacksAndMessages(null)
+        releaseLegacyPlayer()
         player?.release()
         player = null
         super.onDestroy()

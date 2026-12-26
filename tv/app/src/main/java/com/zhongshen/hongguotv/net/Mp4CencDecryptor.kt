@@ -42,7 +42,7 @@ object Mp4CencDecryptor {
      */
     fun prepare(context: Context, variant: Variant, vid: String, userAgent: String): File? {
         // 同一集后台预加载与前台播放共用一把锁：后到的调用等前者完成，然后直接命中明文缓存，不重复下载
-        val lock = prepareLocks.computeIfAbsent(vid) { Any() }
+        val lock = synchronized(prepareLocks) { prepareLocks[vid] ?: Any().also { prepareLocks[vid] = it } }
         synchronized(lock) {
             return prepareLocked(context, variant, vid, userAgent)
         }
@@ -95,7 +95,8 @@ object Mp4CencDecryptor {
             conn.setRequestProperty("Accept", "*/*")
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("HTTP $code")
-            val len = conn.contentLengthLong
+            // getContentLengthLong 是 API24；视频体量远小于 2GB，旧系统用 Int contentLength 即可。
+            val len = conn.contentLength.toLong()
             val bos = ByteArrayOutputStream(if (len in 1..64_000_000L) len.toInt() else 1 shl 20)
             conn.inputStream.use { input -> input.copyTo(bos, 256 * 1024) }
             Log.i(LOG_TAG, "CENC 下载加密源 ${bos.size()}B lenHeader=$len")

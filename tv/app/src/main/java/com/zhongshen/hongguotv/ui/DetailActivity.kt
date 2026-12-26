@@ -14,10 +14,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import coil.load
+import com.bumptech.glide.Glide
 import com.zhongshen.hongguotv.App
 import com.zhongshen.hongguotv.AppState
 import com.zhongshen.hongguotv.R
+import com.zhongshen.hongguotv.hgColor
+import com.zhongshen.hongguotv.hgDrawable
+import com.zhongshen.hongguotv.legacySafeImageUrl
 import com.zhongshen.hongguotv.net.ContentCache
 import com.zhongshen.hongguotv.net.Episode
 import com.zhongshen.hongguotv.net.SeriesApi
@@ -46,35 +49,35 @@ class DetailActivity : AppCompatActivity() {
 
         coverView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(getColor(R.color.hg_card))
+            setBackgroundColor(hgColor(R.color.hg_card))
         }
         titleView = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 24f
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
         metaView = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text_dim))
+            setTextColor(hgColor(R.color.hg_text_dim))
             textSize = 15f
         }
         introView = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text_dim))
+            setTextColor(hgColor(R.color.hg_text_dim))
             textSize = 15f
             setMaxLines(4)
         }
         val playButton = TextView(this).apply {
             text = "▶ 播放"
-            setTextColor(getColor(android.R.color.white))
+            setTextColor(hgColor(android.R.color.white))
             textSize = 18f
             setPadding(48, 20, 48, 20)
-            background = getDrawable(R.drawable.card_bg)
+            background = hgDrawable(R.drawable.card_bg)
             isClickable = true
             isFocusable = true
             setOnClickListener { playEpisode(resumeIndex()) }
         }
         episodeContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         statusText = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text_dim))
+            setTextColor(hgColor(R.color.hg_text_dim))
             textSize = 16f
             setPadding(32, 16, 32, 16)
         }
@@ -108,7 +111,7 @@ class DetailActivity : AppCompatActivity() {
             addView(topSection)
             addView(TextView(this@DetailActivity).apply {
                 text = "选集"
-                setTextColor(getColor(R.color.hg_text))
+                setTextColor(hgColor(R.color.hg_text))
                 textSize = 18f
                 setPadding(dp(32), dp(8), 0, dp(8))
             })
@@ -167,7 +170,11 @@ class DetailActivity : AppCompatActivity() {
     }
 
     private fun bind(detail: SeriesDetail) {
-        coverView.load(detail.cover) { crossfade(true); placeholder(R.drawable.app_icon) }
+        if (detail.cover.isNotEmpty()) {
+            Glide.with(this).load(legacySafeImageUrl(detail.cover)).placeholder(R.drawable.app_icon).error(R.drawable.app_icon).into(coverView)
+        } else {
+            coverView.setImageResource(R.drawable.app_icon)
+        }
         titleView.text = detail.title
         metaView.text = buildString {
             append("全 ${detail.total} 集")
@@ -202,8 +209,8 @@ class DetailActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER
                     textSize = 16f
                     text = "${episode.index}"
-                    setTextColor(getColor(if (episode.index - 1 == resume) R.color.hg_accent else R.color.hg_text))
-                    background = getDrawable(R.drawable.card_bg)
+                    setTextColor(hgColor(if (episode.index - 1 == resume) R.color.hg_accent else R.color.hg_text))
+                    background = hgDrawable(R.drawable.card_bg)
                     isClickable = true
                     isFocusable = true
                     setOnClickListener { playEpisode(episode.index - 1) }

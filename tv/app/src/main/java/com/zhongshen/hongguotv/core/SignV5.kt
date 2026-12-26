@@ -1,7 +1,5 @@
 package com.zhongshen.hongguotv.core
 
-import java.util.Base64
-
 /** 设备身份（注册产物）。 */
 data class Identity(val deviceId: String, val iid: String, val cdid: String, val ttreq: String = "")
 
@@ -25,7 +23,8 @@ object SignV5 {
 
     private fun deviceToken(): String {
         if (cachedNonce.isEmpty()) {
-            cachedNonce = Base64.getEncoder().encodeToString(Bytes.randomBytes(16))
+            // java.util.Base64 仅 API26+；使用 android.util.Base64，输出同为带 = 填充的标准 Base64。
+            cachedNonce = android.util.Base64.encodeToString(Bytes.randomBytes(16), android.util.Base64.NO_WRAP)
                 .replace('+', '-').replace('/', '_').trimEnd('=')
         }
         val value = cachedNonce

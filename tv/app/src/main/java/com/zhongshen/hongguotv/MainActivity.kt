@@ -18,12 +18,13 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
-import coil.load
+import com.bumptech.glide.Glide
 import com.zhongshen.hongguotv.net.AccountSeries
 import com.zhongshen.hongguotv.net.ContentCache
 import com.zhongshen.hongguotv.net.Feed
 import com.zhongshen.hongguotv.net.FeedItem
 import com.zhongshen.hongguotv.net.SeriesApi
+import com.zhongshen.hongguotv.ui.CircleImageView
 import com.zhongshen.hongguotv.ui.DetailActivity
 import com.zhongshen.hongguotv.ui.LoginActivity
 import com.zhongshen.hongguotv.ui.PosterCard
@@ -60,9 +61,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        accountAvatar = ImageView(this).apply {
+        accountAvatar = CircleImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
-            clipToOutline = true
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(Color.parseColor("#2A3140"))
@@ -71,7 +71,7 @@ class MainActivity : AppCompatActivity() {
             setImageResource(R.drawable.app_icon)
         }
         accountText = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 18f
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1
@@ -83,7 +83,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(8), dp(20), dp(8))
-            background = getDrawable(R.drawable.card_bg)
+            background = hgDrawable(R.drawable.card_bg)
             isClickable = true
             isFocusable = true
             contentDescription = "账号与登录管理"
@@ -92,7 +92,7 @@ class MainActivity : AppCompatActivity() {
             addView(accountText, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(14) })
         }
         statusText = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text_dim))
+            setTextColor(hgColor(R.color.hg_text_dim))
             textSize = 16f
             setPadding(dp(32), dp(8), dp(32), dp(8))
         }
@@ -101,7 +101,7 @@ class MainActivity : AppCompatActivity() {
 
         val header = TextView(this).apply {
             text = "众神短剧 TV"
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 26f
             setTypeface(typeface, Typeface.BOLD)
             setPadding(dp(32), dp(24), dp(32), dp(8))
@@ -109,29 +109,24 @@ class MainActivity : AppCompatActivity() {
 
         val searchButton = TextView(this).apply {
             text = "🔍 搜索"
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 16f
             setPadding(dp(32), dp(12), dp(32), dp(12))
-            background = getDrawable(R.drawable.card_bg)
+            background = hgDrawable(R.drawable.card_bg)
             isClickable = true
             isFocusable = true
             setOnClickListener { startActivity(Intent(this@MainActivity, com.zhongshen.hongguotv.ui.SearchActivity::class.java)) }
         }
 
         val updateButton = TextView(this).apply {
-            text = "⟳ 检查更新"
-            setTextColor(getColor(R.color.hg_text))
-            textSize = 16f
-            setPadding(dp(32), dp(12), dp(32), dp(12))
-            background = getDrawable(R.drawable.card_bg)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener {
-                com.zhongshen.hongguotv.net.UpdateChecker.checkForUpdate(this@MainActivity, interactive = true) { message ->
-                    // 推荐流加载成功后 statusText 会被隐藏；手动检查更新必须重新显示，否则日志有结果但界面像没反应
-                    runOnUiThread { statusText.visibility = View.VISIBLE; statusText.text = message }
-                }
-            }
+            // Android 4.4 兼容包独立包名/依赖栈，禁止自动更新拉取现代主线 APK 覆盖。
+            text = "Android 4.4 兼容版"
+            setTextColor(hgColor(R.color.hg_text_dim))
+            textSize = 15f
+            setPadding(dp(24), dp(12), dp(24), dp(12))
+            background = hgDrawable(R.drawable.card_bg)
+            isClickable = false
+            isFocusable = false
         }
 
         val topBar = LinearLayout(this).apply {
@@ -188,10 +183,7 @@ class MainActivity : AppCompatActivity() {
         refreshAccountHeader()
         renderPersonalBlocks()
         loadFeed(reset = true, moveFocusToFirst = true)
-        // 启动时静默检查一次更新（开发机 publish.ps1 在跑才会生效）
-        com.zhongshen.hongguotv.net.UpdateChecker.checkForUpdate(this) { message ->
-            runOnUiThread { statusText.visibility = View.VISIBLE; statusText.text = message }
-        }
+        // Android 4.4 兼容线：不启动自更新检查，避免把现代主线 APK 下到旧电视。
         handleSearchIntent(intent)
     }
 
@@ -281,11 +273,10 @@ class MainActivity : AppCompatActivity() {
             }
         } else if (avatarLoadedUrl != avatarUrl) {
             avatarLoadedUrl = avatarUrl
-            accountAvatar.load(avatarUrl) {
-                crossfade(true)
-                placeholder(R.drawable.app_icon)
-                error(R.drawable.app_icon)
-            }
+            Glide.with(this@MainActivity).load(legacySafeImageUrl(avatarUrl))
+                .placeholder(R.drawable.app_icon)
+                .error(R.drawable.app_icon)
+                .into(accountAvatar)
         }
     }
 
@@ -299,13 +290,13 @@ class MainActivity : AppCompatActivity() {
                 tab.background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(26).toFloat()
-                    setColor(getColor(R.color.hg_accent))
+                    setColor(hgColor(R.color.hg_accent))
                     if (focused) setStroke(dp(3), Color.WHITE)
                 }
                 tab.setTextColor(Color.WHITE)
             } else {
-                tab.background = getDrawable(R.drawable.card_bg)
-                tab.setTextColor(if (focused) Color.WHITE else getColor(R.color.hg_text))
+                tab.background = hgDrawable(R.drawable.card_bg)
+                tab.setTextColor(if (focused) Color.WHITE else hgColor(R.color.hg_text))
             }
         }
     }
@@ -453,7 +444,7 @@ class MainActivity : AppCompatActivity() {
     private fun addFeedRow(items: List<FeedItem>, genre: String, shouldFocusFirst: Boolean) {
         val title = TextView(this).apply {
             text = "${genreLabel(genre)} · 推荐"
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 19f
             setPadding(dp(32), dp(16), dp(32), dp(8))
         }
@@ -570,7 +561,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         val heading = TextView(this).apply {
             text = if (section.loaded && section.total > 0) "$label  ·  ${section.total} 部" else label
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 19f
             setPadding(dp(32), dp(16), dp(32), dp(8))
         }
@@ -586,7 +577,7 @@ class MainActivity : AppCompatActivity() {
         if (message.isNotEmpty()) {
             personalContainer.addView(TextView(this).apply {
                 text = message
-                setTextColor(getColor(R.color.hg_text_dim))
+                setTextColor(hgColor(R.color.hg_text_dim))
                 textSize = 16f
                 setPadding(dp(32), dp(2), dp(32), dp(14))
             })

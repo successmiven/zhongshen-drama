@@ -1,4 +1,50 @@
-# 红果短剧 TV 版交接文档（2026-12-25 18:29 更新 · 0.1.39 账号资料/四类个人区块/分类展示）
+# 红果短剧 TV 版交接文档（2026-12-26 · 0.1.40 Android 4.4.2 兼容版）
+
+> 本文件顶部是当前交付的 Android 4.4.2 兼容线；下方保留 0.1.39 主线在 Android 11 TCL 电视上的完整验收记录，作为功能基线。
+
+## 零、Android 4.4.2（API 19）兼容版
+
+### 0.1 基线、分支与交付物
+
+- **主线先提交再分叉**：0.1.39 原始工作区已完整提交到 `main`，commit `7039070522315ea7bd73ab5e878ca9ebab07a830`（`feat(tv): 0.1.39 播放观感、个人区块与账号分类升级`），附注标签 `tv-v0.1.39`。兼容改动全部在分支 `feat/android4.4-kitkat`，不污染主线提交。
+- **交付 APK**：`E:\code\红果短剧\dist\hongguotv-0.1.40-android4.4-debug.apk`，标签 `tv-v0.1.40-android4.4`。
+  - 大小 `12,173,948` 字节；SHA-256 `F8CDCBDEDEF2D37B0C9CA82A28F42FC77105FBF36F0615D40A3F4FEFCFFDA3F1`。
+  - `applicationId=com.zhongshen.hongguotv.android44`、`versionCode=41`、`versionName=0.1.40-android4.4`、应用名「众神短剧TV·安卓4.4版」。
+  - `minSdk=19`、`compileSdk=36`、`targetSdk=36`；3 个 DEX（`classes.dex`、`classes2.dex`、`classes3.dex`），纯 Java/Kotlin 无自带 `.so`；debug 签名，`apksigner` 实测 v1（API19 必需）与 v2 校验通过。
+  - 独立包名，可与主线 0.1.39 同时安装；旧兼容版已禁用应用内自更新，避免拉取现代主线 APK 自覆盖；账号 Cookie/数据库/明文缓存为该包私有，新装独立包需自行登录，不能读取另一包的数据。
+  - **交付为 debug 签名测试包**，不是商店正式签名发布包。构建命令：`gradle :app:assembleDebug`（本机 `gradle.bat` 位于 Gradle 9.5.0 wrapper 缓存；项目未带 wrapper 脚本）。
+
+### 0.2 真机目标与验证强度
+
+- **真实目标机**：`adb -s 192.168.1.186:5555`，型号 **JmGO_J6（坚果投影/盒子，MBX/meson8，Amlogic）**，**Android 4.4.2 / API 19**，**armeabi-v7a**，1920×1080。不是模拟器或只改 manifest。`adb install -r -t` 最终包覆盖安装成功；旧机 `adb exec-out` 会断开，截图用 `adb shell screencap -p /sdcard/...` 再 `adb pull`，私有文件用 `run-as com.zhongshen.hongguotv.android44`。
+- **已实测**：冷启动、真实账号昵称/头像、真人/漫剧/电影入口、真实推荐封面/详情/选集、v5 多档 HEVC 取流、CENC 下载解密、**视频解码起播/首帧渲染/进度推进/暂停/继续/跳转/播完自动下一集/遥控上下切集/弹幕加载**。
+- **验证边界**：真机强证据来自旧电视 JmGO_J6；没有多品牌 API19 真机矩阵。旧固件的原生解码器能力因厂商而异，本包不能给没有 HEVC 解码能力的硬件凭空添解码器。已登录账号资料正常，但本轮未重新走退出/扫码登录全流程；未做真人听感/响度测量。`screencap` 在这台机不包含独立硬件视频层，截图里视频区域呈黑，实际画面由 `MediaPlayer` 首帧回调及 Amlogic `amplayer` 状态/音视频缓冲推进交叉证实（原生坚果播放器同样截不到视频层）。
+
+### 0.3 依赖、构建与运行兼容改造
+
+- 固定仍有 API19 描述的依赖：`androidx.multidex:multidex:2.0.1`、`core-ktx:1.10.1`、`appcompat:1.6.1`、`lifecycle-runtime-ktx:2.6.2`、`kotlinx-coroutines-android:1.10.2`、Media3 `1.4.1`（exoplayer/ui/datasource）、Glide `4.16.0`、JUnit `4.13.2`；移除未使用的 leanback/browser、Coil 2 和外部 `org.json`（用系统自带）。`multiDexEnabled=true`；`App : MultiDexApplication`。保留旧 `CencDecryptDataSource.kt` 等源码但播放器不再使用它。
+- **图片栈**：Coil→Glide；红果封面原始 HEIC 在 API19 无法解，`Compat.legacySafeImageUrl()` 对 `fqnovelpic.com`/`byteimg.com` 且路径含 `~tplv-` 的封面改走官方公开图片 CDN 的 `~tplv-shrink:400:0.jpeg`，实测 HTTP200 JPEG；普通头像 URL 不动。首页、详情、搜索、登录/账号、个人区块等全部改 Glide 入口。
+- **TLS**：API<20 安装默认 `HttpsURLConnection` 兼容层：TLSv1.2 优先 + 系统信任库与内置 DigiCert Global Root G2 联合校验（**不是 trust-all**，域名验证仍由系统默认执行）。旧 ROM 缺该根，导致接口/封面/站点证书校验失败；`res/raw/digicert_global_root_g2.cer` 是从真实链提取并校验过自签的公开根证书。实测启动日志 `API19 TLS兼容层已启用 TLSv1.2优先 + DigiCert Global Root G2`，v5、用户/历史/收藏接口、封面 CDN、hongguoduanju.com 都恢复 200。
+- **API/绘制降级**：`getColor/getDrawable`→`hgColor/hgDrawable`（AppCompat）；API21 的 progress tint/Indeterminate tint 用 `Compat.kt` 的 DrawableCompat/分层 Drawable 回退；`PosterCard` 的 `foreground` 改自绘焦点红环；去掉 `clipToOutline` 改 `CircleImageView` Canvas 裁切；去掉 `java.util.Base64` 改 `android.util.Base64`；替换 `computeIfAbsent`、`contentLengthLong` 等 NewApi；字号/弹幕/控制条/个人区块逻辑保持。
+- **启动**：兼容包更新按钮改不可点的「Android 4.4 兼容版」并移除 UpdateChecker 调用；leanback `required=false` 保留普通桌面入口。Gradle 构建通过；`lintDebug` 成功（仍有既有 UnsafeOptIn/UseKtx 等提示；**NewApi/InlinedApi 为 0**）。
+
+### 0.4 关键突破：旧机的 HEVC 走系统 MediaPlayer/amplayer，不是 Media3 软解
+
+- **问题**：TV 上游 v5 的实际片源全是 `bytevc1`（HEVC Main、hvc1、AAC-LC，5 档 360p–1080p，整样本 CENC）。ExoPlayer/Media3 在旧机用 MediaCodec 只能看见 `OMX.amlogic.avc.decoder.awesome` 与 `OMX.google.h265.decoder`，均报 `NoSupport [codec.profileLevel, hvc1.1.6.L186, video/hevc]`，Surface 黑屏后立刻 `ENDED` 自动跳下一集。
+- **H.264 支路排查**：对公开 fallback_api 的原样、`codec_type=1`、`codec_type=0&force_codec=h264`、`codec_type=3` 四种请求做过临时探针，返回分别仍全部是 `bytevc1` 或 `h265`，**上游没有给出 H.264**。探针/临时缓存写入/调试日志已从源码全部清除，只保留选流时旧机优先 AVC 的通用策略。不能把“找到 H264”当作本版前提。
+- **实际解法**：`PlayerActivity` 在 `Build.VERSION.SDK_INT < 21` 使用 **`android.media.MediaPlayer`**（同一 Activity、SurfaceView、控制条、弹幕、遥控切集、进度上报），API21+ 保持 ExoPlayer 原路径。业务仍走同一 v5+CENC 本地明文 MP4，只换最后解码后端；`setMediaAndPrepare` 在旧机分支到 `setLegacyMedia`。固件把系统 MediaPlayer 接到 Amlogic 私有 `amplayer`，它能识别本机 HEVC 硬解，MediaCodec 列表里看不到它。
+- **实测旧机解码日志**：`hevc decoder exist` → `VIDEO_TYPE_HEVC` → `amplayer status=INIT_OK/START_PLAY/PLAYING err=0x0`，`abuflevel`/`vbublevel` 与 `abufrp`/`vbufrp` 持续推进；我们 App 的 `MediaPlayer.OnInfoListener` 收到 `what=3`（`MEDIA_INFO_VIDEO_RENDERING_START`），日志 `旧机原生 MediaPlayer 就绪并起播 … engine=amplayer`、`首帧已渲染`。证据：`build/logcat-live-hg.txt`、`build/logcat-live-amplayer.txt`、`build/logcat-final-smoke-hg.txt`；上述最终 SHA-256 的清理后重建包也已在同一真机经「首页→详情→播放」实跑，`build/logcat-f8cd-playback.txt` 记录 `duration=127000ms 1080x1920`、`首帧已渲染`，随后 amplayer `PLAYING err=0x0 curtime=7/8 fulltime=127`。
+- **整条播放体验已在真机跑通**：
+  - 起播后控制条真实显示 `00:45 / 01:21` 并推进（`build/kitkat-native-controls.png`）；再测另一集 `00:18 / 02:07`（`build/kitkat-final-playing.png`），日志 `duration=127000ms 1080x1920`、`首帧已渲染 vid=7554370674790255641`、amplayer `status=PLAYING err=0x0 curtime=19 fulltime=127`。
+  - 中键呼出控制条后暂停：进度冻结在 `64,952ms` 多次读取不变，截图 `00:45→01:04`（`build/kitkat-paused.png`）；再 OK 继续，位置涨到 `68,5xx` 并持续到本集结束。
+  - 控制条聚焦进度条后右键连续跳转：日志逐次 `跳转完成 position=11760/16464/21175/25956ms`，UI 更新为 `00:29 / 01:24`（`build/kitkat-seeked2.png`）。
+  - ep1 播完：`旧机原生 MediaPlayer 播放完成` → `本集播放结束，自动切下一集 ep=2` → `开始播放 … ep=2 source=预加载明文缓存命中` → amplayer 新实例 pid5 `START_PLAY/PLAYING`，首帧就绪约 0.19s（22:41:43.257 开始 → .437 就绪）。
+  - 遥控下键 ep2→ep3（新 amplayer pid6，`VIDEO_TYPE_HEVC`、首帧）；上键 ep3→ep2（pid7）恢复成功。控制条隐藏时保留原上下切集逻辑。
+- **局限**：这是对已实测 JmGO_J6 / meson8 / Android 4.4.2 固件的实际可用方案；其他 API19 盒子若厂商原生播放器也没有该编码器，仍会由 MediaPlayer 报错，本包不会把 HEVC 变 H264。未在主线 Android 11+ 上做回归运行，但那些版本仍走原 ExoPlayer 条件分支，差异仅集中在旧机分支与 API19 兼容层。
+
+---
+
+# 以下为 0.1.39 主线归档记录（2026-12-25，TCL Android 11）
 
 > 工程：`E:\code\红果短剧\tv`（原生 Kotlin + ExoPlayer/Media3 1.8.0，移植自 Electron PC 版 `E:\code\红果短剧`）
 > 电视：TCL tcl_mt5879_cn（Android 11 / API 30），adb `192.168.1.79:5555`

@@ -7,7 +7,8 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android TV 必备 -->
-    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <!-- 老电视/盒子厂商可能不声明 Leanback 必需特性；兼容版允许普通 LAUNCHER 设备安装。 -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
 

@@ -13,6 +13,8 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.zhongshen.hongguotv.R
+import com.zhongshen.hongguotv.hgColor
+import com.zhongshen.hongguotv.hgDrawable
 import com.zhongshen.hongguotv.net.SeriesApi
 import kotlinx.coroutines.launch
 
@@ -30,12 +32,12 @@ class SearchActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
 
         inputView = EditText(this).apply {
-            setTextColor(getColor(R.color.hg_text))
-            setHintTextColor(getColor(R.color.hg_text_dim))
+            setTextColor(hgColor(R.color.hg_text))
+            setHintTextColor(hgColor(R.color.hg_text_dim))
             textSize = 18f
             setHint("搜索短剧…")
             setPadding(32, 20, 32, 20)
-            background = getDrawable(R.drawable.card_bg)
+            background = hgDrawable(R.drawable.card_bg)
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
             setOnEditorActionListener { _, _, _ ->
                 doSearch()
@@ -44,17 +46,17 @@ class SearchActivity : AppCompatActivity() {
         }
         val searchButton = TextView(this).apply {
             text = "搜索"
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 18f
             gravity = Gravity.CENTER
             setPadding(dp(32), dp(14), dp(32), dp(14))
-            background = getDrawable(R.drawable.card_bg)
+            background = hgDrawable(R.drawable.card_bg)
             isClickable = true
             isFocusable = true
             setOnClickListener { doSearch() }
         }
         statusText = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text_dim))
+            setTextColor(hgColor(R.color.hg_text_dim))
             textSize = 16f
             setPadding(32, 8, 32, 8)
         }

@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.zhongshen.hongguotv.AppState
 import com.zhongshen.hongguotv.R
+import com.zhongshen.hongguotv.hgColor
 import com.zhongshen.hongguotv.net.QrLogin
 import com.zhongshen.hongguotv.net.QrPollResult
 import com.zhongshen.hongguotv.net.QrStatus
@@ -33,10 +34,10 @@ class LoginActivity : AppCompatActivity() {
 
         qrImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
-            setBackgroundColor(getColor(android.R.color.white))
+            setBackgroundColor(hgColor(android.R.color.white))
         }
         statusText = TextView(this).apply {
-            setTextColor(getColor(R.color.hg_text))
+            setTextColor(hgColor(R.color.hg_text))
             textSize = 18f
             gravity = Gravity.CENTER
         }

@@ -1,39 +1,24 @@
 package com.zhongshen.hongguotv
 
-import android.app.Application
 import android.util.Log
-import coil.ImageLoader
-import coil.ImageLoaderFactory
-import coil.disk.DiskCache
-import coil.memory.MemoryCache
+import androidx.multidex.MultiDexApplication
 import com.zhongshen.hongguotv.data.Store
+import com.zhongshen.hongguotv.net.TlsCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import java.io.File
 
-class App : Application(), ImageLoaderFactory {
+/**
+ * Android 4.4.2 兼容线：图片栈从 Coil 2.x（最低 API21）换为 Glide 4.16（最低 API14）。
+ * Glide 自带内存/LRU 磁盘缓存和签名 URL 重新请求机制；业务 JSON 缓存仍由 ContentCache 独立负责。
+ */
+class App : MultiDexApplication() {
     override fun onCreate() {
         super.onCreate()
+        TlsCompat.installGlobalForLegacy(this)
         store = Store(this)
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    }
-
-    /** 封面图片缓存：内存 20% + 磁盘 256MB（cache/image_cache），签名 URL 查询参数会变所以不按 HTTP 头禁用缓存。 */
-    override fun newImageLoader(): ImageLoader {
-        val diskDir = File(cacheDir, "image_cache").apply { mkdirs() }
-        Log.i("HgTV", "封面图片缓存启用 memory=20% disk=${diskDir.absolutePath} max=256MB")
-        return ImageLoader.Builder(this)
-            .memoryCache { MemoryCache.Builder(this).maxSizePercent(0.20).build() }
-            .diskCache {
-                DiskCache.Builder()
-                    .directory(diskDir)
-                    .maxSizeBytes(256L * 1024 * 1024)
-                    .build()
-            }
-            .respectCacheHeaders(false)
-            .crossfade(true)
-            .build()
+        Log.i("HgTV", "Android 4.4 兼容版启动 sdk=${android.os.Build.VERSION.SDK_INT} 图片=Glide4.16")
     }
 
     companion object {

@@ -95,7 +95,6 @@ object Playback {
         }
         val seed = model.optString("key_seed", "").takeIf { it.isNotEmpty() }?.let { Bytes.base64Decode(it) }
         val variants = mutableListOf<Variant>()
-        android.util.Log.i(LOG_TAG, "v5 parseModel vid=$vid listSize=${list.size} hasKeySeed=${model.has("key_seed")}")
         for (item in list) {
             val meta = item.optJSONObject("video_meta") ?: JSONObject()
             val codec = (item.optString("codec_type", "") .ifEmpty { meta.optString("codec_type", "") }).lowercase()
@@ -157,18 +156,33 @@ object Playback {
         return variants
     }
 
-    /** 选清晰度：auto 取最高。 */
+    /**
+     * 选清晰度：auto 取最高。Android 4.4.2（API19）时代硬件普遍没有 HEVC 解码器，
+     * 兼容线优先最高可用的 H.264/AVC 档（仍保留无 H264 时才尝试其它流，交给播放器如实报错）。
+     */
     fun pickVariant(variants: List<Variant>, preferred: String = "auto"): Variant? {
         if (variants.isEmpty()) return null
-        if (preferred == "auto") {
-            return variants.sortedWith(compareBy(
+        val legacy = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.LOLLIPOP
+        val avc = variants.filter { codecRank(it.codec) == 0 }
+        val pool = if (legacy && avc.isNotEmpty()) avc else variants
+        val picked = if (preferred == "auto") {
+            pool.sortedWith(compareBy(
                 { minOf(it.width, it.height) },
                 { it.bitrate },
                 { -codecRank(it.codec).let { r -> 2 - r } },
             )).lastOrNull()
+        } else {
+            val target = Regex("\\d+").find(preferred)?.value?.toIntOrNull() ?: 0
+            pool.minByOrNull { kotlin.math.abs(it.height - target) }
         }
-        val target = Regex("\\d+").find(preferred)?.value?.toIntOrNull() ?: 0
-        return variants.minByOrNull { kotlin.math.abs(it.height - target) }
+        if (legacy) {
+            android.util.Log.i(
+                LOG_TAG,
+                "Android4.4兼容选流 available=${variants.joinToString(";") { "${it.codec}:${it.width}x${it.height}@${it.bitrate}" }} " +
+                    "avcCount=${avc.size} picked=${picked?.let { "${it.codec}:${it.width}x${it.height}@${it.bitrate}" } ?: "none"}",
+            )
+        }
+        return picked
     }
 
     /** 从缓存取（未过期）。 */
